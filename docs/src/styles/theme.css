@@ -678,3 +678,20 @@ mobile-starlight-toc a[aria-current='true'] {
         width: 10rem;
     }
 }
+
+/* ---- «Made with Slint» on the about page: the pair Slint's own AboutSlint
+   widget shows, the dark badge on the light theme, the white one on the dark ---- */
+.px-slint-badge {
+    display: inline-block;
+}
+
+.px-slint-badge img {
+    display: block;
+    width: 160px;
+    height: auto;
+}
+
+[data-theme='light'] .px-slint-badge .px-on-dark,
+[data-theme='dark'] .px-slint-badge .px-on-light {
+    display: none;
+}
