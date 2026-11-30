@@ -719,7 +719,7 @@ If the profile is currently in **Global** mode when this header hides the switch
 <details>
 <summary>**`pxd-theme`**</summary>
 
-Sets the desktop client's look for the profile: background image, interface transparency, blur under panels, background dimming, mode (light / dark), accent colour, the profile card colour, where the server groups are shown, where the menu is and working through VPN (TUN) only.
+Sets the desktop client's look for the profile: background image, interface transparency, blur under panels, background dimming, mode (light / dark), accent colour, the profile card colour, where the server groups are shown, where the menu is, working through VPN (TUN) only and updates to pre-releases.
 
 | Property | Value |
 |----------|-------|
@@ -740,10 +740,11 @@ Sets the desktop client's look for the profile: background image, interface tran
 | `menu` | `left`, `right`, `top`, `bottom` | Where the app's menu is: on the left (the default), the right, the top or the bottom |
 | `menu-collapsed` | `1` or `0` (also `true` / `false`, `yes` / `no`, `on` / `off`) | The menu on the left or the right folded to icons (`1`) or unfolded (`0`) |
 | `network-mode` | `false` | While the VPN (TUN) service is running, there is no **Proxy** switch in the menu, the tray or the control wheel; the system proxy is in **Settings → General** |
+| `pre-update` | `true` | While the profile is active, the app's own updates offer pre-releases too (alpha, beta, rc), as the **Update to pre-releases** switch in Debug does. `false`, any other value or no parameter leaves it to the user's switch |
 
 Every parameter is optional. A parameter missing from the header comes from the user's own settings. Numbers outside their range are clamped to the nearest bound; unknown parameters and invalid values are ignored.
 
-Keys, the values `auto`, `light`, `dark`, `page`, `home`, `left`, `right`, `top`, `bottom` and the values of `menu-collapsed` are case-insensitive, and spaces around `=` and `;` are ignored. A colour is written only as `#` followed by six hexadecimal digits.
+Keys, the values `auto`, `light`, `dark`, `page`, `home`, `left`, `right`, `top`, `bottom`, the value `true` of `pre-update` and the values of `menu-collapsed` are case-insensitive, and spaces around `=` and `;` are ignored. A colour is written only as `#` followed by six hexadecimal digits.
 
 **Image:**
 
@@ -785,6 +786,13 @@ Keys, the values `auto`, `light`, `dark`, `page`, `home`, `left`, `right`, `top`
 - Without the service (not installed, not running or not granted its rights) **Proxy** stays where it is: there would be no way to connect without it.
 - Like `proxies`, `network-mode` does not depend on the **"Profile theme"** switch. Other values are ignored.
 
+**Pre-release updates (`pre-update`):**
+
+- `pre-update=true`: while the profile is active, the app's own updates offer pre-releases too (alpha, beta, rc), as the **Update to pre-releases** switch in Debug does — also outside the debug mode.
+- In Debug that switch shows on and locked, with «Set by the profile «Provider»». The user's own choice is kept.
+- When another profile is chosen, the profile is deleted or the subscription is updated without the parameter, the user's choice comes back. If pre-releases are no longer offered, a pre-release on offer goes with its downloaded file (a download under way stops), and the app waits for a stable version newer than the current one. When the parameter starts acting, updates are checked at once.
+- `pre-update` does not depend on the **"Profile theme"** switch: it is not part of the look. With `pre-update` alone in the header (or with only `proxies` and `network-mode` beside it), no **"Profile theme"** appears in the **Theme** dialog. `false`, other values and no parameter leave it to the user's switch.
+
 **Full example:**
 
 ```http
@@ -815,6 +823,12 @@ pxd-theme: menu=right; menu-collapsed=1
 pxd-theme: network-mode=false
 ```
 
+**Pre-release updates, the look left to the user:**
+
+```http
+pxd-theme: pre-update=true
+```
+
 **Only a fixed accent colour and a fixed mode, without an image:**
 
 ```http
@@ -829,7 +843,7 @@ Here the background stays whatever the user chose; the profile sets the mode and
 pxd-theme: base64:bW9kZT1saWdodDsgYWNjZW50PSMxZjllN2E=
 ```
 
-The look parameters set by the profile (`image`, `transparency`, `blur`, `dim`, `mode`, `accent`, `menu`) are shown in the **Theme** dialog and cannot be changed there. The user can turn the profile theme off with the **"Profile theme"** switch in the same dialog, which brings back their own settings; `card`, `proxies` and `network-mode` keep working. Switching to a profile without this header also brings back the user's settings (or the defaults if they never changed them); the side bar stays folded or unfolded as it last was. If the header disappears on the next subscription update, the profile theme is removed.
+The look parameters set by the profile (`image`, `transparency`, `blur`, `dim`, `mode`, `accent`, `menu`) are shown in the **Theme** dialog and cannot be changed there. The user can turn the profile theme off with the **"Profile theme"** switch in the same dialog, which brings back their own settings; `card`, `proxies`, `network-mode` and `pre-update` keep working. Switching to a profile without this header also brings back the user's settings (or the defaults if they never changed them); the side bar stays folded or unfolded as it last was. If the header disappears on the next subscription update, the profile theme is removed.
 
 </details>
 
