@@ -582,13 +582,13 @@ pxa-rp-mp: 1
 <details>
 <summary>**`pxa-theme`**</summary>
 
-Sets the look of the client on Android, iPhone, iPad and Apple TV for the profile: the profile card colour, the accent colour, the mode (light / dark) and the home screen background.
+Sets the look of the client on Android, iPhone, iPad and Apple TV for the profile: the profile card colour, the accent colour, the mode (light / dark) and the home screen background. On Android it can also turn on updates to pre-releases (`pre-update`).
 
 | Property | Value |
 |----------|-------|
 | Type | `string` (key=value pairs separated by semicolons) |
 | Encoding | UTF-8 or Base64 (`base64:` prefix) |
-| Applies to | `card`: always, to the card of its own profile; `accent`, `mode`, `background`: while the profile is active |
+| Applies to | `card`: always, to the card of its own profile; `accent`, `mode`, `background`, `pre-update`: while the profile is active |
 
 | Parameter | Values | Description |
 |-----------|--------|-------------|
@@ -596,6 +596,7 @@ Sets the look of the client on Android, iPhone, iPad and Apple TV for the profil
 | `accent` | `#RRGGBB`, `auto` or `user` | Accent colour: tabs, buttons, links, home screen backgrounds. `auto` uses the card colour. `user` keeps what the user chose in **Accent Colour** |
 | `mode` | `auto`, `light`, `dark` or `user` | App appearance. `auto` follows the system, `light` is light, `dark` is dark. `user` keeps what the user chose in **Visual** |
 | `background` | `topography`, `clean`, `bigGhost`, `dotGrid`, `hem`, `signal`, `ghostPattern`, `cucumber`, `mushroomia` or `user` | Home screen background. `user` keeps what the user chose |
+| `pre-update` | `true` | Android only. While the profile is active, the app's own updates offer pre-releases too (alpha, beta, rc), as the **Update to pre-releases** switch in Debug does. `false`, any other value or no parameter leaves it to the user's switch. iPhone, iPad and Apple TV skip it: they are updated through TestFlight and the App Store |
 
 Every parameter is optional. A parameter missing from the header comes from the user's own settings, which works the same as `user`. An explicit `user` says that the profile deliberately leaves this parameter to the user.
 
@@ -648,6 +649,18 @@ pxa-theme: accent=#8e5be8; mode=auto
 
 The appearance follows Android or iOS, even if the user chose light or dark in the app.
 
+**Updates to pre-releases (Android):**
+
+```http
+pxa-theme: pre-update=true
+```
+
+While this profile is active, the app offers pre-releases as updates too. The look stays with the user: with `pre-update` alone in the header, no **"Profile theme"** switch appears in Visual. It can go with the other parameters, for example `pxa-theme: accent=#8e5be8; pre-update=true`.
+
+- In Debug, the **Update to pre-releases** switch is on and cannot be changed, with the caption "Set by the profile "Provider"". The user's own choice is kept.
+- When another profile is chosen, the profile is deleted or its subscription is updated without the parameter, the user's own choice comes back. If pre-releases are no longer offered, a pre-release already on offer goes with its downloaded APK, and the app waits for a stable version newer than the current one.
+- Only the GitHub build, which updates itself, takes it.
+
 **Settings → Visual**
 
 - If the active profile has this header, a **"Profile theme"** switch appears at the top, with a caption saying what the profile sets, for example "Provider sets accent, card, mode, background". Parameters set to `user` are not listed in the caption.
@@ -656,7 +669,7 @@ The appearance follows Android or iOS, even if the user chose light or dark in t
 
 **How the user's settings come back**
 
-- There is one **"Profile theme"** switch for the whole app. Turning it off brings back the user's own settings: accent, mode, background, and card colours come from the logos again.
+- There is one **"Profile theme"** switch for the whole app. Turning it off brings back the user's own settings: accent, mode, background, and card colours come from the logos again. It does not touch `pre-update`, which is not part of the look.
 - The user's settings are never overwritten. They also apply when switching to a profile without this header (or the defaults, if the user never changed them).
 - If the header disappears on the next subscription update, or no valid parameter is left in it, the profile theme is removed.
 
