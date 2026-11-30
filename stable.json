@@ -1,0 +1,84 @@
+{
+  "version": "2.0.0",
+  "tag": "v2.0.0",
+  "url": "https://github.com/legiz-ru/Prizrak-Box/releases/tag/v2.0.0",
+  "published_at": "2026-11-30T19:14:15Z",
+  "assets": {
+    "linux-amd64-aur.tar.zst": {
+      "size": 84890562,
+      "sha256": "899552a1a24ad50c06a6a373cd57c1711cb98b6bd2e52f97e0f71c0152adceb8"
+    },
+    "linux-amd64.deb": {
+      "size": 87960100,
+      "sha256": "30c0b3e23315a6744c2edec1780510ca67f7959e61145092f9f448be6f29c876"
+    },
+    "linux-amd64.rpm": {
+      "size": 88138486,
+      "sha256": "79cbded5331f367cc499bd94d1ee443ca2fb15862ccdbb4ea6df2dcc1ec899fb"
+    },
+    "linux-arm64-aur.tar.zst": {
+      "size": 81453550,
+      "sha256": "e6bc5168c51f7b0f6a3f1eef14bfba35d2178fed27b9a5f84c596a20c023ee46"
+    },
+    "linux-arm64.deb": {
+      "size": 84847408,
+      "sha256": "1a486d4c94d2148b2ad5163196f35577bc56104d9232b7bb50e04057d5580962"
+    },
+    "linux-arm64.rpm": {
+      "size": 85005477,
+      "sha256": "00a6781e4588450126ad400a38f56f6364bfa57d8f2296ecd70555f9fb4a80ba"
+    },
+    "macos-amd64.dmg": {
+      "size": 82360347,
+      "sha256": "9a5627937dac86e1270a70205b69eb9443292c0f464ef187b63610d9d86f6ae6"
+    },
+    "macos-amd64.zip": {
+      "size": 82726193,
+      "sha256": "119755b92ea296da39aa0e0a983fd7e2d2a4a0c587ff039e1035e1668ae9439d"
+    },
+    "macos-arm64.dmg": {
+      "size": 76379309,
+      "sha256": "9781fe1cbc4283dc3f6fdd1a0c012d9d216fc7f8cf16dc9ff2ab7bc4234a9ab5"
+    },
+    "macos-arm64.zip": {
+      "size": 76606938,
+      "sha256": "29f10374951dc79e4947eefb6f6327950d2585a46086e1c37d37390ad155db6f"
+    },
+    "prizrak-box-android-arm64-v8a.apk": {
+      "size": 105004485,
+      "sha256": "df51f96f72e731667fc6e1dad1fe3a861d31224be28d92440b3f092a2c3a34b5"
+    },
+    "prizrak-box-android-armeabi-v7a.apk": {
+      "size": 98646067,
+      "sha256": "10e0a45cf4f5a303bce141fb0310194d0c99160cadc2e047fa5014876066c48e"
+    },
+    "prizrak-box-android-universal.apk": {
+      "size": 322617984,
+      "sha256": "86c1017bf996198b6a3014766b52cbf62fb5f549c6ab0291e1a0ed02b2480d22"
+    },
+    "prizrak-box-android-x86.apk": {
+      "size": 102529387,
+      "sha256": "30023d941e7b1d645cf907531921188f1f11035ca354c70dc8788916af3fcd5e"
+    },
+    "prizrak-box-android-x86_64.apk": {
+      "size": 111099334,
+      "sha256": "248844ed8d09a41190c7ae99ec5f2a5f78266050daf762f13861764f7026501f"
+    },
+    "windows-amd64.msi": {
+      "size": 68624384,
+      "sha256": "4a00e2d2bce474c51c70e3845daefbcd7b8fdd6180ace9d0843ab0286ef7249f"
+    },
+    "windows-amd64.zip": {
+      "size": 83628755,
+      "sha256": "f4e9715c841d5b1dc876b298385a2c2374e77d00120b4ccddb1cb8ae4e2aa886"
+    },
+    "windows-arm64.msi": {
+      "size": 64450560,
+      "sha256": "f680493ea1d442e4a2a7a7c95a5acfee6cf3f41f609c75007d798499da5dfd93"
+    },
+    "windows-arm64.zip": {
+      "size": 79485673,
+      "sha256": "93bdac34933148800c22d567c17103cbec99bf7022bdb28183e138f7bdddddd4"
+    }
+  }
+}
