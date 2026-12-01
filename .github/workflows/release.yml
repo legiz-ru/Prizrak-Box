@@ -3,15 +3,19 @@ name: Release App
 # Builds every platform from the private sources and publishes the release here:
 #   desktop (Windows / macOS / Linux) — legiz-ru/pxd-src; px pulls the private
 #     Go module legiz-ru/prizrak-go-kit;
-#   Android — legiz-ru/pxa-src with prizrak-go-kit as its go-kit/ submodule.
+#   Android — legiz-ru/pxa-src with prizrak-go-kit as its go-kit/ submodule;
+#     with core=rust also legiz-ru/prizrak-rs-kit, the Rust core
+#     legiz-ru/prizrak-core-rs in its core/ (the converters stay Go).
 # Secrets: PRIVATE_SRC_TOKEN (fine-grained PAT, Contents: read on pxd-src,
-# pxa-src and prizrak-go-kit); KEYSTORE_BASE64, SIGNING_* (Android);
+# pxa-src and prizrak-go-kit, and for core=rust on prizrak-rs-kit and
+# prizrak-core-rs); KEYSTORE_BASE64, SIGNING_* (Android);
 # MACOS_* / APPLE_ID / APP_SPECIFIC_PASSWORD / TEAM_ID (optional macOS signing);
 # AUR_* (AUR).
 # This repository is public: the Go module cache stays off (it would hold
-# prizrak-go-kit's sources) and no workflow here runs on pull_request.
+# prizrak-go-kit's sources), the Rust cache keeps crates.io's crates only,
+# and no workflow here runs on pull_request.
 
-run-name: Release App ${{ inputs.version || github.ref_name }}
+run-name: Release App ${{ inputs.version || github.ref_name }}${{ inputs.core == 'rust' && ' (Rust core)' || '' }}
 
 on:
   release:
@@ -47,12 +51,27 @@ on:
         description: 'Build Android'
         type: boolean
         default: true
+      core:
+        description: 'Android core: go (Prizrak-Core) or rust (prizrak-core-rs: Android only, desktop builds off, a pre-release with an -alphaN, -betaN or -rcN version; the app offers it to its pre-release channel, Obtainium to everyone)'
+        type: choice
+        options:
+          - go
+          - rust
+        default: go
       pxd_ref:
         description: 'pxd-src (desktop) branch, tag or commit'
         type: string
         default: 'main'
       pxa_ref:
         description: 'pxa-src (Android) branch, tag or commit'
+        type: string
+        default: 'main'
+      core_rs_ref:
+        description: 'prizrak-core-rs (Rust core) branch, tag or commit, for core=rust'
+        type: string
+        default: 'next'
+      rs_kit_ref:
+        description: 'prizrak-rs-kit branch, tag or commit, for core=rust'
         type: string
         default: 'main'
       dry_run:
@@ -68,8 +87,11 @@ jobs:
       contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
+      core: ${{ steps.core.outputs.core }}
       pxd_sha: ${{ steps.src.outputs.pxd_sha }}
       pxa_sha: ${{ steps.src.outputs.pxa_sha }}
+      rs_kit_sha: ${{ steps.src.outputs.rs_kit_sha }}
+      core_rs_sha: ${{ steps.src.outputs.core_rs_sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -85,14 +107,134 @@ jobs:
             echo "version=${{ github.ref_name }}" >> $GITHUB_OUTPUT
           fi
 
+      # The Android app's versionName and versionCode are this version
+      # (pxa-src's build.gradle.kts, versionCodeOf): M.m.p, or M.m.p-alphaN
+      # (1-49), -betaN (1-24) or -rcN (1-23), a leading zero allowed (rc05).
+      # Gradle refuses anything else, but only after the tag and the release
+      # are made, and the Android job's failure cancels the desktop builds.
+      - name: Android version
+        if: github.event_name == 'release' || inputs.build_android == true
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          fail() {
+            if [ "$EVENT" = release ]; then
+              hint="publish the release under such a tag, or run the workflow by hand with build_android off"
+            else
+              hint="pick such a version, or turn off build_android for a desktop-only one"
+            fi
+            echo "::error::Version $VERSION: $1. Android takes M.m.p, M.m.p-alphaN (1-49), -betaN (1-24) or -rcN (1-23); $hint"
+            exit 1
+          }
+          v="${VERSION#v}"
+          [[ "$v" =~ ^([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(-(alpha|beta|rc)\.?([0-9]{1,9}))?$ ]] \
+            || fail "not M.m.p, M.m.p-alphaN, M.m.p-betaN or M.m.p-rcN"
+          major=$((10#${BASH_REMATCH[1]})); minor=$((10#${BASH_REMATCH[2]})); patch=$((10#${BASH_REMATCH[3]}))
+          stage=${BASH_REMATCH[5]}; n=${BASH_REMATCH[6]:+$((10#${BASH_REMATCH[6]}))}
+          [ "$major" -le 2099 ] || fail "major $major is out of 0..2099"
+          [ "$minor" -le 99 ] || fail "minor $minor is out of 0..99"
+          [ "$patch" -le 99 ] || fail "patch $patch is out of 0..99"
+          case "$stage" in
+            alpha) [ "$n" -ge 1 ] && [ "$n" -le 49 ] || fail "alpha $n is out of 1..49"; code=$n ;;
+            beta) [ "$n" -ge 1 ] && [ "$n" -le 24 ] || fail "beta $n is out of 1..24"; code=$((50 + n)) ;;
+            rc) [ "$n" -ge 1 ] && [ "$n" -le 23 ] || fail "rc $n is out of 1..23"; code=$((75 + n)) ;;
+            *) code=99 ;;
+          esac
+          code=$((major * 1000000 + minor * 10000 + patch * 100 + code))
+          {
+            echo '### Android'
+            echo "- versionName \`$v\`, versionCode \`$code\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The Rust core builds Android only: the desktop has no Rust backend
+      # yet, so a desktop build stops the run here instead of quietly building
+      # Go. Its core is an alpha, so it is published as a pre-release only,
+      # under a version with a pre-release suffix and never into a release
+      # already out as stable: update_feed (stable.json) and the stable
+      # channels then never offer it. Published, it is not private, though:
+      # the Android app offers pre-releases to its pre-release channel (Debug's
+      # switch, or an active profile whose pxa-theme has pre-update=true, which
+      # the provider sets), Obtainium to everyone who added the app by the
+      # release's link (includePrereleases), and the desktop's pre-release
+      # channel takes it for the newest release though it has no desktop
+      # files. 2.1.0-alpha1 (versionCode 2010001) is above every 2.0.x, so
+      # Android users who took it are offered no later 2.0.x Go build.
+      # dry_run keeps the APKs on the run. A release event is always Go.
+      - name: Core (Go or Rust)
+        id: core
+        env:
+          CORE: ${{ github.event_name == 'workflow_dispatch' && inputs.core || 'go' }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_WINDOWS: ${{ inputs.build_windows }}
+          BUILD_MACOS: ${{ inputs.build_macos }}
+          BUILD_LINUX: ${{ inputs.build_linux }}
+          BUILD_ANDROID: ${{ inputs.build_android }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          case "$CORE" in
+            go) ;;
+            rust)
+              desktop=""
+              if [ "$BUILD_WINDOWS" = true ]; then desktop="${desktop:+$desktop, }build_windows"; fi
+              if [ "$BUILD_MACOS" = true ]; then desktop="${desktop:+$desktop, }build_macos"; fi
+              if [ "$BUILD_LINUX" = true ]; then desktop="${desktop:+$desktop, }build_linux"; fi
+              if [ -n "$desktop" ]; then
+                echo "::error::core=rust builds Android only: the desktop has no Rust backend yet. Turn off $desktop and run again (the desktop builds with core=go)"
+                exit 1
+              fi
+              if [ "$BUILD_ANDROID" != true ]; then
+                echo "::error::core=rust builds Android only, and build_android is off: nothing to build"
+                exit 1
+              fi
+              if [ "$DRY_RUN" != true ]; then
+                if [ "$PRERELEASE" != true ]; then
+                  echo "::error::A Rust-core build goes out as a pre-release only: turn on prerelease (or dry_run)"
+                  exit 1
+                fi
+                # A stable-looking tag would let update_feed write the Rust APKs
+                # into stable.json once the release is (or was) marked stable.
+                if ! [[ "${VERSION#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.?[0-9]+$ ]]; then
+                  echo "::error::A Rust-core build needs a pre-release version (M.m.p-alphaN, -betaN or -rcN), not $VERSION"
+                  exit 1
+                fi
+                # The old flow reuses a release that exists (gh release create
+                # fails quietly) and replaces its APKs: never a stable one's.
+                if state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" --jq '.prerelease or .draft' 2> "$RUNNER_TEMP/release.err"); then
+                  if [ "$state" != true ]; then
+                    echo "::error::Release $VERSION is already out as a stable release: a Rust-core build would replace its Android APKs. Pick a new version"
+                    exit 1
+                  fi
+                elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/release.err"; then
+                  cat "$RUNNER_TEMP/release.err" >&2
+                  echo "::error::Cannot tell whether release $VERSION exists"
+                  exit 1
+                fi
+                echo "::warning::Rust-core pre-release $VERSION: the Android app offers it to its pre-release channel (Debug's switch, or a profile with pxa-theme pre-update=true) and Obtainium to everyone who added the app by the release's link; they are then offered no lower version (a later 2.0.x Go build). Desktop users on the pre-release channel see it as the newest release, without desktop files. dry_run keeps it off the releases"
+              fi
+              ;;
+            *)
+              echo "::error::Unknown core '$CORE' (go or rust)"
+              exit 1
+              ;;
+          esac
+          echo "core=$CORE" >> "$GITHUB_OUTPUT"
+
       # One commit of each private repository for every job of the run (a
       # branch could move between the matrix jobs).
-      - name: Source commits (pxd-src, pxa-src)
+      - name: Source commits (pxd-src, pxa-src, the Rust core's for core=rust)
         id: src
         env:
           TOKEN: ${{ secrets.PRIVATE_SRC_TOKEN }}
           PXD_REF: ${{ inputs.pxd_ref || 'main' }}
           PXA_REF: ${{ inputs.pxa_ref || 'main' }}
+          CORE: ${{ steps.core.outputs.core }}
+          RS_KIT_REF: ${{ inputs.rs_kit_ref || 'main' }}
+          CORE_RS_REF: ${{ inputs.core_rs_ref || 'next' }}
         run: |
           set -euo pipefail
           # Outside the checkout: the GITHUB_TOKEN header it persists in .git/config
@@ -111,10 +253,21 @@ jobs:
           pxa=$(resolve pxa-src "$PXA_REF")
           echo "pxd_sha=$pxd" >> "$GITHUB_OUTPUT"
           echo "pxa_sha=$pxa" >> "$GITHUB_OUTPUT"
+          if [ "$CORE" = rust ]; then
+            rskit=$(resolve prizrak-rs-kit "$RS_KIT_REF")
+            corers=$(resolve prizrak-core-rs "$CORE_RS_REF")
+            echo "rs_kit_sha=$rskit" >> "$GITHUB_OUTPUT"
+            echo "core_rs_sha=$corers" >> "$GITHUB_OUTPUT"
+          fi
           {
             echo '### Sources'
             echo "- pxd-src \`$PXD_REF\` → \`$pxd\`"
             echo "- pxa-src \`$PXA_REF\` → \`$pxa\`"
+            if [ "$CORE" = rust ]; then
+              echo '- **Rust core** (Android only)'
+              echo "- prizrak-rs-kit \`$RS_KIT_REF\` → \`$rskit\`"
+              echo "- prizrak-core-rs \`$CORE_RS_REF\` → \`$corers\`"
+            fi
             if [ "${{ inputs.dry_run }}" = "true" ]; then echo '- **dry run**: no tag, release, AUR or update feed'; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -187,6 +340,30 @@ jobs:
           submodules: true
           persist-credentials: false
 
+      # core=rust: the kit and the core it builds from its core/ (the
+      # crates' path dependencies), after pxa-src, whose checkout would
+      # clean them away. PRIVATE_SRC_TOKEN must read both repositories.
+      - name: Checkout prizrak-rs-kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-rs-kit
+          ref: ${{ needs.setup.outputs.rs_kit_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: prizrak-rs-kit
+          persist-credentials: false
+
+      # With its .git: the core's version is the time of its last commit.
+      - name: Checkout prizrak-core-rs into the kit's core/ (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-core-rs
+          ref: ${{ needs.setup.outputs.core_rs_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: prizrak-rs-kit/core
+          persist-credentials: false
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -217,6 +394,98 @@ jobs:
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
           gomobile init
 
+      # Four ABIs of the Rust core next to the SDK, the NDK and Gradle: room
+      # on the runner's disk (nothing here uses .NET or CodeQL).
+      - name: Disk space for the Rust core (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # BoringSSL (boring-sys) builds with CMake on the NDK's toolchain file and
+      # bindgen loads libclang. The runner image has them; apt only for what is
+      # missing. SDK / NDK: the kit's Makefile takes these over its own
+      # search, here and when Gradle runs it, so both use this SDK and NDK.
+      - name: Rust core build tools (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          # libclang's C library (not libclang-cpp), where clang-sys looks for it
+          libclang() {
+            compgen -G '/usr/lib/llvm-*/lib/libclang.so*' || true
+            compgen -G '/usr/lib/llvm-*/lib/libclang-[0-9]*.so*' || true
+          }
+          pkgs=()
+          command -v cmake > /dev/null || pkgs+=(cmake)
+          command -v ninja > /dev/null || pkgs+=(ninja-build)
+          [ -n "$(libclang)" ] || pkgs+=(libclang-dev)
+          if [ "${#pkgs[@]}" -gt 0 ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends "${pkgs[@]}"
+          fi
+          cmake --version | head -n1
+          echo "ninja $(ninja --version)"
+          libclang
+          [ -n "$(libclang)" ] || { echo "::error::no libclang for bindgen"; exit 1; }
+          test -f "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+          {
+            echo "SDK=$ANDROID_HOME"
+            echo "NDK=$ANDROID_NDK_HOME"
+          } >> "$GITHUB_ENV"
+
+      # The kit's rust-toolchain.toml pins the core's toolchain (1.99.0); the
+      # Android targets go to that channel, not to the runner's stable.
+      - name: Rust toolchain (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        working-directory: prizrak-rs-kit
+        run: |
+          set -euo pipefail
+          tc=$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)
+          [ -n "$tc" ] || { echo "::error::no channel in prizrak-rs-kit/rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$tc" --profile minimal --no-self-update
+          rustup target add --toolchain "$tc" \
+            aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+          rustup default "$tc"
+          rustc --version
+
+      # Kept: the registry and what the crates.io crates build to. Every
+      # package under the kit's checkout (the kit, the core's crates and its
+      # vendored patches) is left out of the cache, as the Go and Gradle
+      # caches are off: this repository is public.
+      - uses: Swatinem/rust-cache@v2
+        if: needs.setup.outputs.core == 'rust'
+        with:
+          workspaces: 'prizrak-rs-kit -> target'
+          cache-bin: 'false'
+
+      # libprizrak_kit.so for each ABI and the AAR Gradle reads
+      # (ru.legiz.prizrakbox:rskit:1 in the kit's build/maven). No variables
+      # on the command line: the Makefile takes the NDK's Linux tools on Linux
+      # by itself, and Gradle, which runs the same make when it finds the AAR
+      # older than the kit or its core, passes none either. Every ABI the
+      # release has an APK for needs the kit, or that APK cannot start.
+      - name: Rust core kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        working-directory: prizrak-rs-kit
+        run: |
+          set -euo pipefail
+          make android aar
+          aar=build/maven/ru/legiz/prizrakbox/rskit/1/rskit-1.aar
+          [ -s "$aar" ] || { echo "::error::make android aar left no $aar"; exit 1; }
+          libs=$(unzip -Z1 "$aar" | grep '\.so$' || true)
+          echo "$libs"
+          missing=""
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            grep -qx "jni/$abi/libprizrak_kit.so" <<< "$libs" || missing="$missing $abi"
+          done
+          [ -z "$missing" ] || { echo "::error::$aar has no libprizrak_kit.so for$missing"; exit 1; }
+          # The version the Android libraries carry, as pxa-src reads it.
+          if [ -s build/android/core-version.txt ]; then
+            echo "- Rust core \`$(cat build/android/core-version.txt)\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          df -h /
+
       - name: Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -232,8 +501,18 @@ jobs:
             echo "key.password=$SIGNING_KEY_PASSWORD"
           } > signing.properties
 
+      # The app's version is the release's (versionName and versionCode come
+      # from it); the core is Go (gomobile's full kit) or Rust (the kit built
+      # above, the converters still Go from go-kit).
       - name: Build APKs
-        run: ./gradlew --no-daemon app:assembleMetaRelease
+        env:
+          VERSION: ${{ needs.setup.outputs.version }}
+          CORE: ${{ needs.setup.outputs.core }}
+        run: |
+          set -euo pipefail
+          props=(-Pprizrak.version="${VERSION#v}" -Pprizrak.core="$CORE")
+          if [ "$CORE" = rust ]; then props+=(-Pprizrak.rsKit="$GITHUB_WORKSPACE/prizrak-rs-kit"); fi
+          ./gradlew --no-daemon "${props[@]}" app:assembleMetaRelease
 
       - name: Rename APKs
         run: |
@@ -244,6 +523,26 @@ jobs:
           done
           ls -l prizrak-box-android-*.apk
           [ -s prizrak-box-android-universal.apk ] || { echo "No universal APK"; exit 1; }
+
+      # Gradle ignores a -P it does not know: a pxa-src without prizrak.core
+      # would build Go APKs for a run named "(Rust core)". Every ABI in every
+      # APK must carry the Rust core (libgojni.so stays: the converters are Go).
+      - name: Check the Rust core in the APKs (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        run: |
+          set -euo pipefail
+          for apk in prizrak-box-android-*.apk; do
+            files=$(unzip -Z1 "$apk")
+            abis=$(sed -nE 's#^lib/([^/]+)/[^/]+\.so$#\1#p' <<< "$files" | sort -u)
+            [ -n "$abis" ] || { echo "::error::$apk has no native libraries"; exit 1; }
+            for abi in $abis; do
+              grep -qx "lib/$abi/libprizrak_kit.so" <<< "$files" || {
+                echo "::error::$apk has no lib/$abi/libprizrak_kit.so, so not the Rust core there (a pxa-src without prizrak.core, as at this pxa_ref, builds Go)"
+                exit 1
+              }
+            done
+            echo "$apk: Rust core for $(paste -sd ' ' - <<< "$abis")"
+          done
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -1116,7 +1415,8 @@ jobs:
   # ── Update feed (doc/auto-update-plan.md) ──
   # stable.json for the in-app updater, read through jsDelivr from the
   # update-feed branch. Only a stable release (vX.Y.Z, not a pre-release or a
-  # draft) changes it, so rc / beta builds are never offered.
+  # draft) changes it, so rc / beta builds are never offered, nor a Rust-core
+  # build (its version always has a pre-release suffix, setup's "Core" step).
   update_feed:
     needs: [setup, release]
     if: ${{ always() && !cancelled() && needs.release.result == 'success' }}
