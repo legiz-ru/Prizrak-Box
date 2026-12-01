@@ -890,7 +890,7 @@ What the subscription lets the user change in its profile.
 |----------|-------|
 | Type | `key=value` pairs separated by `;` |
 | `rule` | `true`, `onlyadding`, `false`, `subonly`; without it the template is as with `true`, no own rules |
-| `keys` | `true`, `false` |
+| `keys` | `true`, `false`; without it `false` when `Prizrak-Routing` came, else `true` |
 | `templates` | `true` (default), `false` |
 | `show-hidden` | `false` (default), `true` |
 
@@ -914,7 +914,7 @@ It works for any subscription, with `Prizrak-Routing` or without. Without the he
 
 `templates=false` — the profile's page has no "Template: …" row. `show-hidden=true` — groups with `hidden: true` may be the target of an own rule.
 
-`keys` — whether keys of the user's own may be added. `false` by default when the subscription sends `Prizrak-Routing`, else `true`. With `keys=false` the keys added before are kept but not used, and come back when the subscription allows them again.
+`keys` — whether keys of the user's own may be added. `false` by default when the subscription sends `Prizrak-Routing`, else `true`; `Routing` and routing links of the body do not count. With `keys=false` the keys added before are kept but not used, and come back when the subscription allows them again. The profile's page then has no "Keys" row, even when such keys are kept; only a combined profile of several subscriptions keeps it. On a computer, keys of one's own are never added to a subscription: the "Keys" row there is the subscription's list of links, and with `keys=false` there is none either.
 
 </details>
 

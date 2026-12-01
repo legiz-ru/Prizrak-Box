@@ -531,11 +531,12 @@ Without `rule`, and with `false` and `subonly`, the profile's page has no "Own r
 | The subscription | Default |
 |---|---|
 | sent `prizrak-routing` | `false` |
-| sent no `prizrak-routing` (`routing` alone too) | `true` |
+| sent no `prizrak-routing` (`routing` or routing links of the body alone too) | `true` |
 
 - **`keys=false`.**
-  - No keys of one's own can be added; only the subscription's are used.
+  - No keys of one's own can be added; only the subscription's are used (on Android, the Keys page of a combined profile still offers "Add Keys", but keys added there are not used).
   - Keys added before are kept but not used; they come back when the subscription allows `keys=true` again.
+  - The profile's page has no "Keys" row, even when such keys are kept. Only a combined profile of several subscriptions keeps it (on a computer, keys of one's own are never added to a subscription: the "Keys" row there is the subscription's list of links, and there is none either).
 - **`keys=true`.** The user's keys come after the subscription's proxies.
 
 **`templates` — the template row:**
@@ -549,7 +550,7 @@ Without `rule`, and with `false` and `subonly`, the profile's page has no "Own r
 - `true` — they are in the list, marked "hidden".
 - A rule already sent to a hidden group keeps working: the group is only left out of the list. "Add as a list" takes any target of the config.
 
-Debug's Free routing lifts `rule`, `templates` and `show-hidden`, not `keys`; the header itself stays as it is.
+Debug's Free routing lifts `rule`, `templates` and `show-hidden`, not `keys`, and does not bring the "Keys" row back; a YAML subscription with neither `prizrak-routing` nor `prizrak-routing-override`, routed by Free routing alone, has no such row either. The header itself stays as it is.
 
 ### `Template-Update-Interval`
 
@@ -573,7 +574,7 @@ The first of:
 2. `prizrak-box: primary-group` of the subscription's YAML;
 3. its first group without `hidden: true` — usually where its main servers are.
 
-A name of 1–2 that is no group of the subscription is passed over, with a note on the subscription's key on the Keys page. The subscription's `MATCH` is not used for this: it may lead to `DIRECT`.
+A name of 1–2 that is no group of the subscription is passed over. On iOS the update of the subscription leaves a warning about it in the session logs ("Settings → Session Logs", "App") and, when the profile has a "Keys" row, a note on the subscription's key on the Keys page too. The subscription's `MATCH` is not used for this: it may lead to `DIRECT`.
 
 ### A routing came (Happ / INCY / the extended JSON)
 
@@ -603,7 +604,7 @@ prizrak-routing: prizrak-box://template/add/https://example.com/ru.yaml; prizrak
 prizrak-routing-override: rule=subonly; keys=false
 ```
 
-The user sees three choices: the Subscription Template (the default) and the two templates of the header. No other templates or keys can be added.
+The user sees three choices: the Subscription Template (the default) and the two templates of the header. No other templates or keys can be added, and the profile's page has no "Keys" row.
 
 ---
 
