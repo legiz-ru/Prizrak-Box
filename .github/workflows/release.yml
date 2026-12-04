@@ -4,6 +4,9 @@ name: Release App
 #   desktop (Windows / macOS / Linux) — legiz-ru/pxd-src; px pulls the private
 #     Go module legiz-ru/prizrak-go-kit;
 #   Android — legiz-ru/pxa-src with prizrak-go-kit as its go-kit/ submodule.
+# A pxd-src with the closed licence also has the desktop builds wait for its
+# third-party notices check (notices) and puts px's GPL-3.0 source into the
+# release (px_source, PX_SOURCE_TARBALL below); an older pxd-src skips both.
 # Secrets: PRIVATE_SRC_TOKEN (fine-grained PAT, Contents: read on pxd-src,
 # pxa-src and prizrak-go-kit); KEYSTORE_BASE64, SIGNING_* (Android);
 # MACOS_* / APPLE_ID / APP_SPECIFIC_PASSWORD / TEAM_ID (optional macOS signing);
@@ -59,6 +62,15 @@ on:
         description: 'Build only: no tag, no release, no AUR, no update feed (artifacts stay on the run)'
         type: boolean
         default: false
+
+# px, the desktop engine (pxd-src src-go), is GPL-3.0, and src-go/NOTICE says
+# its complete corresponding source is published with each release as
+# px-<version>-source.tar.gz. The px_source job makes it (build/px-source.sh)
+# and the release job uploads it next to the installers. The archive holds
+# src-go with every Go module px links, prizrak-go-kit and Prizrak-Core among
+# them. 'false' leaves it out of the release.
+env:
+  PX_SOURCE_TARBALL: 'true'
 
 jobs:
   # ── Setup: determine version, create tag + release on workflow_dispatch ──
@@ -166,6 +178,139 @@ jobs:
             --title "$VERSION" \
             ${{ inputs.prerelease == true && '--prerelease' || '' }} \
             --notes "" || true
+
+  # ── Third-party notices (pxd-src build/notices.py --check) ──
+  # THIRD-PARTY-NOTICES.md and src-go/THIRD-PARTY-NOTICES.md go into every
+  # desktop package; the desktop builds wait for this check, so none is
+  # packaged with notices that miss a crate or a Go module of Cargo.lock or
+  # go.sum. A pxd-src without build/notices.py (before the closed licence)
+  # skips the check.
+  notices:
+    needs: [setup]
+    if: github.event_name == 'release' || inputs.build_windows == true || inputs.build_macos == true || inputs.build_linux == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pxd-src
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/pxd-src
+          ref: ${{ needs.setup.outputs.pxd_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          persist-credentials: false
+      - name: Does pxd-src have build/notices.py
+        id: has
+        run: |
+          if [ -f build/notices.py ]; then
+            echo "notices=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "notices=false" >> "$GITHUB_OUTPUT"
+            echo "pxd-src has no build/notices.py: the notices are not checked"
+            echo '- Third-party notices: pxd-src has no build/notices.py, not checked' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-go@v6
+        if: steps.has.outputs.notices == 'true'
+        with: { go-version: '1.26', check-latest: true, cache: false }
+      - name: Private Go module (prizrak-go-kit)
+        if: steps.has.outputs.notices == 'true'
+        shell: bash
+        env: { PRIVATE_SRC_TOKEN: '${{ secrets.PRIVATE_SRC_TOKEN }}' }
+        run: |
+          echo "GOPRIVATE=github.com/legiz-ru/prizrak-go-kit" >> "$GITHUB_ENV"
+          git config --global url."https://x-access-token:${PRIVATE_SRC_TOKEN}@github.com/legiz-ru/prizrak-go-kit".insteadOf "https://github.com/legiz-ru/prizrak-go-kit"
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.has.outputs.notices == 'true'
+      # notices.py reads the crates and the Go modules offline (cargo --locked
+      # --offline, GOPROXY=off), for every platform the programs are built for.
+      - name: Fetch the crates and Go modules (all platforms)
+        if: steps.has.outputs.notices == 'true'
+        run: |
+          set -euo pipefail
+          (cd src-rs && cargo fetch --locked)
+          (cd src-setup && cargo fetch --locked)
+          (cd src-go && go mod download)
+          (cd src-service && go mod download)
+      - name: Third-party notices up to date (build/notices.py --check)
+        if: steps.has.outputs.notices == 'true'
+        run: |
+          python3 build/notices.py --check
+          echo '- Third-party notices: up to date (build/notices.py --check)' >> "$GITHUB_STEP_SUMMARY"
+      - name: Cancel workflow on failure
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
+
+  # ── px source: px-<version>-source.tar.gz (pxd-src build/px-source.sh) ──
+  # src-go as the builds make it (the geo/model data fetched into internal/em,
+  # the templates generated into internal/tmpl/builtin) with every Go module
+  # px links. Runs beside the builds; the release job uploads the archive with
+  # the installers. Off with PX_SOURCE_TARBALL: 'false' (top of this file); a
+  # pxd-src without build/px-source.sh (before the closed licence) skips it.
+  px_source:
+    needs: [setup]
+    if: github.event_name == 'release' || inputs.build_windows == true || inputs.build_macos == true || inputs.build_linux == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout pxd-src
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/pxd-src
+          ref: ${{ needs.setup.outputs.pxd_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          persist-credentials: false
+      - name: PX_SOURCE_TARBALL and build/px-source.sh
+        id: has
+        run: |
+          if [ "$PX_SOURCE_TARBALL" != "true" ]; then
+            echo "px_source=false" >> "$GITHUB_OUTPUT"
+            echo "PX_SOURCE_TARBALL is '$PX_SOURCE_TARBALL': no px source archive"
+            echo "- px source: PX_SOURCE_TARBALL is '$PX_SOURCE_TARBALL', no px-*-source.tar.gz in the release" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f build/px-source.sh ]; then
+            echo "px_source=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "px_source=false" >> "$GITHUB_OUTPUT"
+            echo "pxd-src has no build/px-source.sh: no px source archive"
+            echo '- px source: pxd-src has no build/px-source.sh, no px-*-source.tar.gz in the release' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-go@v6
+        if: steps.has.outputs.px_source == 'true'
+        with: { go-version: '1.26', check-latest: true, cache: false }
+      - name: Private Go module (prizrak-go-kit)
+        if: steps.has.outputs.px_source == 'true'
+        shell: bash
+        env: { PRIVATE_SRC_TOKEN: '${{ secrets.PRIVATE_SRC_TOKEN }}' }
+        run: |
+          echo "GOPRIVATE=github.com/legiz-ru/prizrak-go-kit" >> "$GITHUB_ENV"
+          git config --global url."https://x-access-token:${PRIVATE_SRC_TOKEN}@github.com/legiz-ru/prizrak-go-kit".insteadOf "https://github.com/legiz-ru/prizrak-go-kit"
+      - name: Refresh geo/model data
+        if: steps.has.outputs.px_source == 'true'
+        run: |
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/Model.bin        https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/geoip.metadb      https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/GeoSite.dat        https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/BundleMRS.7z        https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/BundleMRS.7z
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/GeoLite2-ASN.mmdb  https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb
+      - name: px-<version>-source.tar.gz (build/px-source.sh)
+        if: steps.has.outputs.px_source == 'true'
+        env: { VERSION: '${{ needs.setup.outputs.version }}' }
+        run: |
+          set -euo pipefail
+          # the templates the builds generate before they build px
+          (cd src-go && go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin)
+          build/px-source.sh "$VERSION" .
+          ls -l px-*-source.tar.gz
+          echo "- px source: $(ls px-*-source.tar.gz) (build/px-source.sh)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.has.outputs.px_source == 'true'
+        with:
+          name: px-source
+          path: px-*-source.tar.gz
+          if-no-files-found: error
+      - name: Cancel workflow on failure
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
 
   # ── Android (legiz-ru/pxa-src) ──
   build_android:
@@ -309,6 +454,28 @@ jobs:
           if [ ! -s depends.txt ] || [ ! -s prizrak-box.install ]; then
             echo "No dependencies or install hooks in $amd64_pkg"; exit 1
           fi
+          # With the closed licence (pxd-src nfpm.yaml: license LicenseRef-Proprietary
+          # AND GPL-3.0-only) the packages carry the licences in
+          # /usr/share/licenses/prizrak-box and the background pictures the app
+          # reads from /usr/share/prizrak-box/backgrounds; a package built
+          # before it (GPL-3.0) has neither.
+          closed=false
+          if tar --zstd -xOf "$amd64_pkg" .PKGINFO | grep -q '^license = .*LicenseRef-Proprietary'; then closed=true; fi
+          count() { tar --zstd -tf "$1" | grep -cE "^(\./)?$2/[^/]+\$" || true; }
+          bg_amd64=$(count "$amd64_pkg" usr/share/prizrak-box/backgrounds)
+          bg_arm64=$(count "$arm64_pkg" usr/share/prizrak-box/backgrounds)
+          lic_amd64=$(count "$amd64_pkg" usr/share/licenses/prizrak-box)
+          lic_arm64=$(count "$arm64_pkg" usr/share/licenses/prizrak-box)
+          echo "closed licence: $closed; backgrounds: $bg_amd64 (amd64), $bg_arm64 (arm64); licences: $lic_amd64 (amd64), $lic_arm64 (arm64)"
+          if [ "$bg_amd64" != "$bg_arm64" ] || [ "$lic_amd64" != "$lic_arm64" ]; then
+            echo "The amd64 and arm64 packages differ in backgrounds or licences"; exit 1
+          fi
+          if [ "$closed" = true ] && [ "$bg_amd64" -eq 0 ]; then
+            echo "::warning::The Arch package declares the closed licence but has no /usr/share/prizrak-box/backgrounds"
+          fi
+          echo "closed=$closed" >> "$GITHUB_OUTPUT"
+          echo "backgrounds=$bg_amd64" >> "$GITHUB_OUTPUT"
+          echo "licences=$lic_amd64" >> "$GITHUB_OUTPUT"
 
       - name: Generate AUR files (PKGBUILD, .SRCINFO, prizrak-box.install)
         run: |
@@ -319,8 +486,26 @@ jobs:
           PKGNAME=prizrak-box-bin
           PKGNAME_BASE="${PKGNAME%-bin}"
           PKGREL=1
-          PKGDESC="A Simple Mihomo GUI (prebuilt Rust + Slint build)"
-          LICENSE="GPL-3.0-only"
+          PKGDESC="Desktop client for the Mihomo core (prebuilt Rust + Slint build)"
+          # Closed licence: the app is proprietary and px, its engine, GPL-3.0.
+          # A package built before it is GPL-3.0 as a whole.
+          if [ "${{ steps.pkg.outputs.closed }}" = true ]; then
+            LICENSES=('LicenseRef-Proprietary' 'GPL-3.0-only')
+          else
+            LICENSES=('GPL-3.0-only')
+          fi
+          LICENSE_LIST="$(printf "'%s' " "${LICENSES[@]}")"
+          LICENSE_LIST="${LICENSE_LIST% }"
+          # package(): the pacman package's usr/ is the whole install, the
+          # background pictures in /usr/share/prizrak-box/backgrounds included;
+          # Arch looks for a package's licence files under its own name.
+          PACKAGE_EXTRA=""
+          if [ "${{ steps.pkg.outputs.backgrounds }}" -gt 0 ]; then
+            PACKAGE_EXTRA+=$'\n  # usr/ includes /usr/share/prizrak-box/backgrounds, the pictures the app reads'
+          fi
+          if [ "${{ steps.pkg.outputs.licences }}" -gt 0 ]; then
+            PACKAGE_EXTRA+=$'\n  ln -s prizrak-box "${pkgdir}/usr/share/licenses/${pkgname}"'
+          fi
           URL="https://github.com/legiz-ru/Prizrak-Box"
           SRC_AARCH64="${PKGNAME_BASE}-${PKGVER}-aarch64.tar.zst::${URL}/releases/download/${TAG}/linux-arm64-aur.tar.zst"
           SRC_X86_64="${PKGNAME_BASE}-${PKGVER}-x86_64.tar.zst::${URL}/releases/download/${TAG}/linux-amd64-aur.tar.zst"
@@ -335,7 +520,7 @@ jobs:
           pkgdesc="${PKGDESC}"
           arch=('aarch64' 'x86_64')
           url="${URL}"
-          license=('${LICENSE}')
+          license=(${LICENSE_LIST})
           provides=('${PKGNAME_BASE}')
           conflicts=('${PKGNAME_BASE}')
           depends=(${DEPENDS})
@@ -351,7 +536,7 @@ jobs:
           # \$pkgdir: makepkg and AUR helpers keep \$srcdir between builds, so
           # copying usr/ from there also packs files of older versions.
           package() {
-            bsdtar -xpf "\${srcdir}/${PKGNAME_BASE}-\${pkgver}-\${CARCH}.tar.zst" -C "\${pkgdir}" usr
+            bsdtar -xpf "\${srcdir}/${PKGNAME_BASE}-\${pkgver}-\${CARCH}.tar.zst" -C "\${pkgdir}" usr${PACKAGE_EXTRA}
           }
           EOF
 
@@ -363,7 +548,7 @@ jobs:
             printf '\turl = %s\n' "${URL}"
             printf '\tinstall = %s\n' "${PKGNAME_BASE}.install"
             printf '\tarch = aarch64\n\tarch = x86_64\n'
-            printf '\tlicense = %s\n' "${LICENSE}"
+            printf '\tlicense = %s\n' "${LICENSES[@]}"
             while read -r dep; do printf '\tdepends = %s\n' "$dep"; done < depends.txt
             printf '\tprovides = %s\n\tconflicts = %s\n' "${PKGNAME_BASE}" "${PKGNAME_BASE}"
             printf '\tnoextract = %s\n' "${PKGNAME_BASE}-${PKGVER}-aarch64.tar.zst" "${PKGNAME_BASE}-${PKGVER}-x86_64.tar.zst"
@@ -420,7 +605,7 @@ jobs:
 
   # ── macOS — .app (signed + notarized when the secrets are present), .zip + .dmg ──
   build_macos:
-    needs: [setup]
+    needs: [setup, notices]
     if: github.event_name == 'release' || inputs.build_macos == true
     strategy:
       fail-fast: false
@@ -553,7 +738,7 @@ jobs:
 
   # ── Windows — WiX MSI (installer/) + portable zip ──
   build_windows:
-    needs: [setup]
+    needs: [setup, notices]
     if: github.event_name == 'release' || inputs.build_windows == true
     strategy:
       fail-fast: false
@@ -696,9 +881,38 @@ jobs:
           $out.Write([Text.Encoding]::ASCII.GetBytes('PXMSI001'), 0, 8)
           $out.Close()
           Get-Item "prizrak-box-setup-win-${{ matrix.arch }}.exe" | ForEach-Object { '{0}  {1:N0} bytes' -f $_.Name, $_.Length }
+      # The zip is the staged app folder the MSI was made from. A pxd-src with
+      # the closed licence has installer/build-msi.js copy into that folder,
+      # before heat.exe harvests it, the background pictures (backgrounds\ next
+      # to Prizrak-Box.exe, where the app reads them; src-rs/assets/backgrounds)
+      # and the licences (licenses\), so the MSI and the zip carry the same
+      # files. Checked only when pxd-src has them.
       - name: Stage portable zip
         shell: pwsh
-        run: Compress-Archive -Path "out/Prizrak-Box-win32-${{ matrix.msiarch }}/*" -DestinationPath "windows-${{ matrix.arch }}.zip" -Force
+        run: |
+          $dir = "out/Prizrak-Box-win32-${{ matrix.msiarch }}"
+          $zip = "windows-${{ matrix.arch }}.zip"
+          $want = @()
+          if (Test-Path src-rs/assets/backgrounds -PathType Container) {
+            $want += @(Get-ChildItem src-rs/assets/backgrounds -File | ForEach-Object { "backgrounds/$($_.Name)" })
+          }
+          if (Test-Path THIRD-PARTY-NOTICES.md) {
+            $want += 'licenses/LICENSE.txt', 'licenses/THIRD-PARTY-NOTICES.txt', 'licenses/px-LICENSE.txt'
+          }
+          $missing = @($want | Where-Object { -not (Test-Path (Join-Path $dir $_)) })
+          if ($missing) { throw ('Not staged next to Prizrak-Box.exe (installer/build-msi.js): ' + ($missing -join ', ')) }
+          Compress-Archive -Path "$dir/*" -DestinationPath $zip -Force
+          if ($want) {
+            $check = Join-Path $env:RUNNER_TEMP "zip-check-${{ matrix.arch }}"
+            Expand-Archive -Path $zip -DestinationPath $check -Force
+            $missing = @($want | Where-Object { -not (Test-Path (Join-Path $check $_)) })
+            if ($missing) { throw ("Missing from ${zip}: " + ($missing -join ', ')) }
+            if (-not (Test-Path (Join-Path $check 'Prizrak-Box.exe'))) { throw "$zip has no Prizrak-Box.exe at its root" }
+            $bg = @($want | Where-Object { $_ -like 'backgrounds/*' }).Count
+            $lic = @($want | Where-Object { $_ -like 'licenses/*' }).Count
+            "${zip}: checked $bg files in backgrounds\ and $lic in licenses\ next to Prizrak-Box.exe"
+            Remove-Item -Recurse -Force $check
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.arch }}
@@ -714,7 +928,7 @@ jobs:
 
   # ── Linux — deb + rpm + Arch package via nfpm ──
   build_linux:
-    needs: [setup]
+    needs: [setup, notices]
     if: github.event_name == 'release' || inputs.build_linux == true
     strategy:
       fail-fast: false
@@ -859,18 +1073,23 @@ jobs:
 
   # ── Release: upload artifacts and update release body ──
   release:
-    needs: [setup, build_android, build_windows, build_linux, build_macos]
+    needs: [setup, notices, px_source, build_android, build_windows, build_linux, build_macos]
     # Run only if every build job succeeded or was skipped (a platform turned
     # off in the inputs). A cancelled one stops it too: a macOS job GitHub
     # found no runner for ends cancelled, not failed, and the release would go
     # out without its files (nearly so on rc04). `gh run rerun <id> --failed`
     # finishes such a run.
+    # notices and px_source likewise: a failed notices check skips the desktop
+    # builds (which would then look turned off), and the px source archive,
+    # when it is made, goes out with the installers or not at all.
     # publish_aur runs after this job (it needs the uploaded assets) and is
     # non-fatal: the AUR is a third-party service whose outages must not block
     # publishing the release artifacts.
     if: |
       always() && !cancelled() && inputs.dry_run != true &&
       needs.setup.result == 'success' &&
+      (needs.notices.result == 'success' || needs.notices.result == 'skipped') &&
+      (needs.px_source.result == 'success' || needs.px_source.result == 'skipped') &&
       (needs.build_android.result == 'success' || needs.build_android.result == 'skipped') &&
       (needs.build_windows.result == 'success' || needs.build_windows.result == 'skipped') &&
       (needs.build_linux.result == 'success' || needs.build_linux.result == 'skipped') &&
