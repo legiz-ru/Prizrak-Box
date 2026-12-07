@@ -59,14 +59,14 @@ jobs:
       - name: build
         run: nix build .#prizrak-box -L --no-link --print-out-paths
 
-      # cachix-action's post-run hook uploads every path the job added, which
-      # covers both the output and the fixed-output derivation holding the
-      # downloaded release tarball. Pin the output explicitly so the cache's
-      # garbage collector keeps it; `cachix pin` is a no-op for a path that is
-      # already pinned at the same revision.
-      - name: pin
+      # Push explicitly rather than relying on cachix-action's post-run hook:
+      # that hook runs after the job's steps, so a pin in a later step would ask
+      # Cachix to pin a path it has not received yet and fail with "The pin root
+      # ... is not in this cache or its configured Cachix upstreams".
+      - name: push
         run: |
           version="$(nix eval --raw .#prizrak-box.version)"
           while read -r path; do
+            cachix push prizrak-box "$path"
             cachix pin prizrak-box "prizrak-box-${version}-${{ matrix.system }}" "$path"
           done < <(nix build .#prizrak-box --no-link --print-out-paths)
