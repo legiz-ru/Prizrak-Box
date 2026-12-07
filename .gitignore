@@ -109,3 +109,7 @@ src-service/px-service-*
 *.dmg
 notarize.zip
 wails-macos-*.zip
+
+# Nix
+/result
+/result-*
