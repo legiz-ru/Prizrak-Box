@@ -1,7 +1,7 @@
 name: Cache Nix builds
 
 # Pushes the built package to the prizrak-box.cachix.org binary cache, so NixOS
-# users substitute the ~85 MB repackaged release instead of rebuilding it.
+# users substitute the ~200 MB repackaged release instead of downloading it.
 #
 # This workflow is maintained by the fork (kalinichaa/Prizrak-Box) and is not
 # part of what upstream has to operate: it needs the CACHIX_AUTH_TOKEN secret
@@ -31,8 +31,20 @@ jobs:
           - system: aarch64-linux
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    env:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+
+      # Fail loudly instead of silently succeeding: without a token,
+      # cachix-action reports "Pushing is disabled", the job goes green, and the
+      # cache stays empty forever.
+      - name: require token
+        run: |
+          if [ -z "${CACHIX_AUTH_TOKEN}" ]; then
+            echo "::error::CACHIX_AUTH_TOKEN is not set for this repository; cannot push to prizrak-box.cachix.org"
+            exit 1
+          fi
 
       - uses: cachix/install-nix-action@v31
         with:
@@ -44,18 +56,17 @@ jobs:
           name: prizrak-box
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
-      # cachix-action pushes every path the build adds, including the store
-      # path for the fetched release tarball (a fixed-output derivation, so the
-      # 85 MB download is cached too).
       - name: build
         run: nix build .#prizrak-box -L --no-link --print-out-paths
 
-      # Pin the current build so the cache's garbage collector keeps it. A new
-      # pin per version; unpin the previous one from the Cachix dashboard if
-      # the cache grows too large.
+      # cachix-action's post-run hook uploads every path the job added, which
+      # covers both the output and the fixed-output derivation holding the
+      # downloaded release tarball. Pin the output explicitly so the cache's
+      # garbage collector keeps it; `cachix pin` is a no-op for a path that is
+      # already pinned at the same revision.
       - name: pin
         run: |
           version="$(nix eval --raw .#prizrak-box.version)"
-          for path in $(nix build .#prizrak-box --no-link --print-out-paths); do
-            cachix pin prizrak-box "prizrak-box-${version}-${{ matrix.system }}" "$path" || true
-          done
+          while read -r path; do
+            cachix pin prizrak-box "prizrak-box-${version}-${{ matrix.system }}" "$path"
+          done < <(nix build .#prizrak-box --no-link --print-out-paths)
