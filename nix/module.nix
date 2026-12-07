@@ -73,8 +73,6 @@ in
       after = [ "network.target" ];
       wantedBy = [ "multi-user.target" ];
 
-      environment.GODEBUG = "";
-
       serviceConfig = {
         Type = "simple";
         ExecStart = "${cfg.package}/lib/prizrak-box/px-service";
