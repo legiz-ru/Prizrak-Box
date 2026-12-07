@@ -75,8 +75,9 @@ by this fork. To substitute instead of building:
 }
 ```
 
-Without the cache the package still builds from source in a few seconds: there
-is nothing to compile, only the release tarball to download and `patchelf`.
+Without the cache the package still builds without compiling anything — it
+downloads the ~85 MB release tarball and `patchelf`s it. Substitute from the
+cache if you would rather not pull that twice.
 
 ## Platforms
 
