@@ -39,9 +39,11 @@ jobs:
             experimental-features = nix-command flakes
 
       # Build, not just evaluate: autoPatchelf and the wrapper are where this
-      # package can actually break.
+      # package can actually break. No --all-systems: each matrix entry checks
+      # and builds its own architecture, and an x86_64 runner has no aarch64
+      # binfmt to build the other one with.
       - name: flake check
-        run: nix flake check --all-systems -L
+        run: nix flake check -L
 
       - name: build package
         run: nix build .#prizrak-box -L --no-link --print-out-paths
