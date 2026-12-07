@@ -1,5 +1,5 @@
 #!/usr/bin/env nix-shell
-#!nix-shell -i bash -p curl jq nix nix-prefetch-url coreutils
+#!nix-shell -i bash -p bash curl jq nix coreutils
 #
 # Bumps nix/package.nix to the latest stable Prizrak-Box release.
 #
