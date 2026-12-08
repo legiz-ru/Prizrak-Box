@@ -1,0 +1,72 @@
+name: Cache Nix builds
+
+# Pushes the built package to the prizrak-box.cachix.org binary cache, so NixOS
+# users substitute the ~200 MB repackaged release instead of downloading it.
+#
+# This workflow is maintained by the fork (kalinichaa/Prizrak-Box) and is not
+# part of what upstream has to operate: it needs the CACHIX_AUTH_TOKEN secret
+# and is skipped wherever that secret is absent.
+on:
+  push:
+    branches: [feature/nix-support]
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'nix/**'
+      - '.github/workflows/cachix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    if: github.repository == 'kalinichaa/Prizrak-Box'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: x86_64-linux
+            runner: ubuntu-latest
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Fail loudly instead of silently succeeding: without a token,
+      # cachix-action reports "Pushing is disabled", the job goes green, and the
+      # cache stays empty forever.
+      - name: require token
+        run: |
+          if [ -z "${CACHIX_AUTH_TOKEN}" ]; then
+            echo "::error::CACHIX_AUTH_TOKEN is not set for this repository; cannot push to prizrak-box.cachix.org"
+            exit 1
+          fi
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - uses: cachix/cachix-action@v16
+        with:
+          name: prizrak-box
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - name: build
+        run: nix build .#prizrak-box -L --no-link --print-out-paths
+
+      # Push explicitly rather than relying on cachix-action's post-run hook:
+      # that hook runs after the job's steps, so a pin in a later step would ask
+      # Cachix to pin a path it has not received yet and fail with "The pin root
+      # ... is not in this cache or its configured Cachix upstreams".
+      - name: push
+        run: |
+          version="$(nix eval --raw .#prizrak-box.version)"
+          while read -r path; do
+            cachix push prizrak-box "$path"
+            cachix pin prizrak-box "prizrak-box-${version}-${{ matrix.system }}" "$path"
+          done < <(nix build .#prizrak-box --no-link --print-out-paths)
