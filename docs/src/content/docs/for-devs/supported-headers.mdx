@@ -338,7 +338,7 @@ A URL linked from the announcement banner.
 | Property | Value |
 |----------|-------|
 | Type | `string` (URL) |
-| Schemes | `http://` and `https://`; the desktop opens any |
+| Schemes | `https://` only, on every platform |
 
 **Example:**
 
@@ -352,12 +352,12 @@ Where the announcement leads to the URL:
 |----------|-----|
 | iPhone, iPad | the announcement on Home, the profile card's banner and the opened profile open the announcement with **Open Link**; a key's card on **Keys** offers the URL as a button named by its host (`status.myvpn.example.com`) |
 | Android | a tap on the announcement on Home (it then has a link mark) opens the URL; the announcement of the opened profile and of the profile list has **Go to Link** |
-| Apple TV, Android TV | a TV opens no links: the announcement on Home's card and the announcement in full show a QR code of the URL with the address under it, to scan with a phone |
+| Apple TV, Android TV | a TV opens no links: the announcement on Home's card and the announcement in full show a QR code of the URL with the address under it, to scan with a phone (the address as sent; the code holds its ASCII form, so a phone opens a link with a Cyrillic host or path too) |
 | Desktop | a click on the announcement on Home opens the URL; the announcement on **Profiles** has **Go to Link** |
 
-iPhone, iPad, Apple TV and Android take only an `http://` or `https://` URL (the scheme in any case). Any other (`tg://`, `javascript:` …) is left out, and the announcement is text alone. The desktop keeps the URL as sent and gives it to the system, whatever its scheme: a `tg://` link opens whatever app the computer has for it. For a Telegram channel give `https://t.me/…`, which works everywhere.
+Every platform — iPhone, iPad, Apple TV, Android, Android TV and the desktop — offers only an absolute `https://` URL with a host (the scheme in any case, spaces around the value ignored). Anything else — an `http://` link, another scheme (`tg://`, `javascript:` …), a URL without a host — is not offered: the announcement is text alone, with no **Open Link** or **Go to Link**, no link mark, no button on a key's card, no QR code, and on the desktop's Home it is not clickable. A profile an earlier version saved with such a link offers none either. For a Telegram channel give `https://t.me/…`.
 
-Android 2.0.0 and earlier do not read this header: there the announcement is text only.
+In 2.0.0 and earlier, iPhone and iPad offer an `http://` link too, and the desktop gives a link of any scheme to the system. Android 2.0.0 and earlier do not read this header: there the announcement is text only.
 
 </details>
 
@@ -571,7 +571,7 @@ Shows the **Connections** view menu item in the bottom-left corner of the curren
 pxa-conns-view-mp: 1
 ```
 
-On the desktop `pxd-conns-view-mp` decides; this header is read there only when the subscription does not send `pxd-conns-view-mp` (see **Desktop UI Controls**).
+The desktop does not read this header: the **Connections** button of its card comes from `pxd-conns-view-mp` (see **Desktop UI Controls**).
 
 </details>
 
@@ -593,7 +593,7 @@ Shows the **Rules Provider** (RP) menu item in the bottom-left corner of the cur
 pxa-rp-mp: 1
 ```
 
-On the desktop `pxd-rp-mp` decides; this header is read there only when the subscription does not send `pxd-rp-mp` (see **Desktop UI Controls**).
+The desktop does not read this header: the providers button of its card comes from `pxd-rp-mp` (see **Desktop UI Controls**).
 
 </details>
 
@@ -763,8 +763,7 @@ Shows the **Connections** button in the bottom-left corner of the profile card o
 | Property | Value |
 |----------|-------|
 | Type | `integer` |
-| Values | `1` to show; any other value hides it |
-| Not sent (or empty) | the phones' `pxa-conns-view-mp` decides, as in 2.0.0 and earlier |
+| Values | `1` to show; any other value (or absent) hides it |
 
 **Example:**
 
@@ -772,7 +771,7 @@ Shows the **Connections** button in the bottom-left corner of the profile card o
 pxd-conns-view-mp: 1
 ```
 
-When sent, this header decides alone: with `pxd-conns-view-mp: 0` and `pxa-conns-view-mp: 1` phones have the button and the desktop does not.
+The phones' `pxa-conns-view-mp` is not read here. The desktop 2.0.0 and earlier showed this button by it; a subscription that sends only `pxa-conns-view-mp` has no **Connections** button on the desktop after its next update.
 
 </details>
 
@@ -784,8 +783,7 @@ Shows the **providers** button in the bottom-left corner of the profile card on 
 | Property | Value |
 |----------|-------|
 | Type | `integer` |
-| Values | `1` to show; any other value hides it |
-| Not sent (or empty) | the phones' `pxa-rp-mp` decides, as in 2.0.0 and earlier |
+| Values | `1` to show; any other value (or absent) hides it |
 
 **Example:**
 
@@ -793,7 +791,7 @@ Shows the **providers** button in the bottom-left corner of the profile card on 
 pxd-rp-mp: 1
 ```
 
-When sent, this header decides alone: with `pxd-rp-mp: 0` and `pxa-rp-mp: 1` phones have the button and the desktop does not.
+The phones' `pxa-rp-mp` is not read here. The desktop 2.0.0 and earlier showed this button by it; a subscription that sends only `pxa-rp-mp` has no providers button on the desktop after its next update.
 
 </details>
 
