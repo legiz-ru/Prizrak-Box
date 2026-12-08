@@ -352,12 +352,12 @@ Where the announcement leads to the URL:
 |----------|-----|
 | iPhone, iPad | the announcement on Home, the profile card's banner and the opened profile open the announcement with **Open Link**; a key's card on **Keys** offers the URL as a button named by its host (`status.myvpn.example.com`) |
 | Android | a tap on the announcement on Home (it then has a link mark) opens the URL; the announcement of the opened profile and of the profile list has **Go to Link** |
-| Apple TV, Android TV | a TV opens no links: the announcement on Home's card and the announcement in full show a QR code of the URL with the address under it, to scan with a phone (the address as sent; the code holds its ASCII form, so a phone opens a link with a Cyrillic host or path too) |
+| Apple TV, Android TV | a TV opens no links: the announcement on Home's card and the announcement in full show a QR code of the URL beside the text, to scan with a phone, and the address itself (as sent, except that Android TV writes the scheme in lower case; the code holds its ASCII form, so a phone opens a link with a Cyrillic host or path too) |
 | Desktop | a click on the announcement on Home opens the URL; the announcement on **Profiles** has **Go to Link** |
 
 Every platform — iPhone, iPad, Apple TV, Android, Android TV and the desktop — offers only an absolute `https://` URL with a host (the scheme in any case, spaces around the value ignored). Anything else — an `http://` link, another scheme (`tg://`, `javascript:` …), a URL without a host — is not offered: the announcement is text alone, with no **Open Link** or **Go to Link**, no link mark, no button on a key's card, no QR code, and on the desktop's Home it is not clickable. A profile an earlier version saved with such a link offers none either. For a Telegram channel give `https://t.me/…`.
 
-In 2.0.0 and earlier, iPhone and iPad offer an `http://` link too, and the desktop gives a link of any scheme to the system. Android 2.0.0 and earlier do not read this header: there the announcement is text only.
+In 2.0.0 and earlier, iPhone, iPad and Apple TV offer an `http://` link too, and the desktop gives a link of any scheme to the system. Android 2.0.0 and earlier do not read this header: there the announcement is text only.
 
 </details>
 
