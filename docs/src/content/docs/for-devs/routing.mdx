@@ -53,7 +53,7 @@ The address in the "URL" field
       4. YAML (proxies:, proxy-groups:, rules: …)                      → YAML
       5. anything else (Xray JSON too)                                 → error "format not supported"
      │
-     ├─ YAML without prizrak-routing → checked by the core → the profile as it is
+     ├─ YAML without prizrak-routing → checked → the profile as it is (an error found: not taken, no template)
      ├─ YAML with prizrak-routing    → proxies: of the YAML + the template of prizrak-routing → checked by the core
      └─ KEYS → proxies (the core's converter; vpn:// and .conf read as AmneziaWG)
                → the template of prizrak-routing / routing / links of the body → checked by the core
@@ -63,6 +63,25 @@ The address in the "URL" field
 
 - **One request.** The panel picks the answer's format by the `prizrak-box/…` User-Agent; the app only tells it from the content.
 - **HWID.** When sending it is on in Settings, the request carries `x-hwid`, `x-device-os`, `x-ver-os` and `x-device-model`.
+
+**A YAML with an error.** A YAML subscription without `prizrak-routing` is the provider's own profile, and it stays one (Debug's Free routing aside, and on a computer a YAML of proxies or proxy providers only, with no groups or rules, which is taken as keys). Before such a YAML is added or updated, the app checks it.
+
+The light check runs on every platform at every addition and update. It finds broken YAML (with its line), proxies and groups without a name or type, duplicate names, a group naming what is not there, and a rule-set of the wrong `behavior`, or one missing from `rule-providers`, where the core needs a certain one. Such a rule-set is named with its line and where it is used:
+
+- `dns.nameserver-policy`, `dns.proxy-server-nameserver-policy`, `dns.fake-ip-filter`, `sniffer.force-domain` and `sniffer.skip-domain` need `domain` (or `classical`);
+- `sniffer.skip-src-address` and `sniffer.skip-dst-address` need `ipcidr` (or `classical`).
+
+```
+line 16: dns.nameserver-policy uses rule-set "cidr-list", whose behavior is ipcidr: it needs domain (or classical)
+```
+
+The core's own check finds the rest and says it in the core's own words. Android and the computer run it at every addition and update. iPhone, iPad and Apple TV run it only while the VPN is connected, and then only for an addition and for the selected profile's update (not one from Siri and Shortcuts); a profile that reads geodata (`GEOSITE`, `GEOIP` …) is checked by the core there only as the running profile's update, with the geodata that profile reads already. In a YAML the core did not check, an error only the core finds shows when the core loads it: at the next connect, or when the running profile takes the update.
+
+When a check finds an error:
+
+- **A new subscription** is not added.
+- **An update** leaves the profile on the YAML it had and says the new one has an error; a background update tries again at its next time.
+- **No template in its place.** The error never puts its proxies into a template instead, the default one or another, whatever `prizrak-routing-override` says. On a computer, a profile an earlier version did put into the default template this way goes back to the provider's YAML at the first update that loads.
 
 **What keys are:**
 

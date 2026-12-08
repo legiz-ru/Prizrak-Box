@@ -338,6 +338,7 @@ A URL linked from the announcement banner.
 | Property | Value |
 |----------|-------|
 | Type | `string` (URL) |
+| Schemes | `http://` and `https://`; the desktop opens any |
 
 **Example:**
 
@@ -345,7 +346,18 @@ A URL linked from the announcement banner.
 Announce-Url: https://status.myvpn.example.com
 ```
 
-Tapping the announcement banner in the app opens this URL.
+Where the announcement leads to the URL:
+
+| Platform | How |
+|----------|-----|
+| iPhone, iPad | the announcement on Home, the profile card's banner and the opened profile open the announcement with **Open Link**; a key's card on **Keys** offers the URL as a button named by its host (`status.myvpn.example.com`) |
+| Android | a tap on the announcement on Home (it then has a link mark) opens the URL; the announcement of the opened profile and of the profile list has **Go to Link** |
+| Apple TV, Android TV | a TV opens no links: the announcement on Home's card and the announcement in full show a QR code of the URL with the address under it, to scan with a phone |
+| Desktop | a click on the announcement on Home opens the URL; the announcement on **Profiles** has **Go to Link** |
+
+iPhone, iPad, Apple TV and Android take only an `http://` or `https://` URL (the scheme in any case). Any other (`tg://`, `javascript:` …) is left out, and the announcement is text alone. The desktop keeps the URL as sent and gives it to the system, whatever its scheme: a `tg://` link opens whatever app the computer has for it. For a Telegram channel give `https://t.me/…`, which works everywhere.
+
+Android 2.0.0 and earlier do not read this header: there the announcement is text only.
 
 </details>
 
@@ -537,6 +549,8 @@ When not set (or `0`), the item may be hidden.
 pxa-global-mode-mp: 1
 ```
 
+The desktop does not read this header: the mode button of its card comes from `pxd-global-mode-mp` (see **Desktop UI Controls**).
+
 </details>
 
 <details>
@@ -557,6 +571,8 @@ Shows the **Connections** view menu item in the bottom-left corner of the curren
 pxa-conns-view-mp: 1
 ```
 
+On the desktop `pxd-conns-view-mp` decides; this header is read there only when the subscription does not send `pxd-conns-view-mp` (see **Desktop UI Controls**).
+
 </details>
 
 <details>
@@ -576,6 +592,8 @@ Shows the **Rules Provider** (RP) menu item in the bottom-left corner of the cur
 ```http
 pxa-rp-mp: 1
 ```
+
+On the desktop `pxd-rp-mp` decides; this header is read there only when the subscription does not send `pxd-rp-mp` (see **Desktop UI Controls**).
 
 </details>
 
@@ -694,7 +712,7 @@ The value is applied on subscription fetch and persists in the profile until the
 <details>
 <summary>**`global-mode`**</summary>
 
-Controls whether the mode switcher (Rule / Global / Direct) is shown in the left sidebar and in the system tray menu.
+Controls whether the mode switcher (Rule / Global / Direct) is shown in the left sidebar and in the system tray menu, and the mode button on the profile card.
 
 | Property | Value |
 |----------|-------|
@@ -708,11 +726,74 @@ global-mode: false
 global-mode: 0
 ```
 
-If the value is `false` (case-insensitive) or `0`, the **whole mode switcher** (Rule / Global / Direct) is hidden from the left sidebar and from the system tray menu for this profile, provided it is the active profile (primary, or otherwise selected). Any other value, or the absence of the header, keeps the switcher visible.
+If the value is `false` (case-insensitive) or `0`, the **whole mode switcher** (Rule / Global / Direct) is hidden from the left sidebar and from the system tray menu for this profile, provided it is the active profile (primary, or otherwise selected). The profile card on Home has no mode button then either, even with `pxd-global-mode-mp: 1`. Any other value, or the absence of the header, keeps the switcher visible.
 
 <Aside type="note">
 If the profile is currently in **Global** mode when this header hides the switcher, the app automatically switches the active profile back to **Rule** mode.
 </Aside>
+
+</details>
+
+<details>
+<summary>**`pxd-global-mode-mp`**</summary>
+
+Shows the mode button (**Rule** ↔ **Global**) in the bottom-left corner of the profile card on Home while the VPN is connected. It is the desktop's own header for what `pxa-global-mode-mp` does on phones.
+
+| Property | Value |
+|----------|-------|
+| Type | `integer` |
+| Values | `1` to show; any other value (or absent) hides it |
+
+**Example:**
+
+```http
+pxd-global-mode-mp: 1
+```
+
+- With `global-mode: false` or `0` there is no mode button, even with `pxd-global-mode-mp: 1`: the card gives no way to the **Global** mode the header hides.
+- The phones' `pxa-global-mode-mp` is not read here. The desktop 2.0.0 and earlier showed this button by it; a subscription that sends only `pxa-global-mode-mp` has no mode button on the desktop after its next update.
+
+</details>
+
+<details>
+<summary>**`pxd-conns-view-mp`**</summary>
+
+Shows the **Connections** button in the bottom-left corner of the profile card on Home while the VPN is connected. It opens the **Connections** page.
+
+| Property | Value |
+|----------|-------|
+| Type | `integer` |
+| Values | `1` to show; any other value hides it |
+| Not sent (or empty) | the phones' `pxa-conns-view-mp` decides, as in 2.0.0 and earlier |
+
+**Example:**
+
+```http
+pxd-conns-view-mp: 1
+```
+
+When sent, this header decides alone: with `pxd-conns-view-mp: 0` and `pxa-conns-view-mp: 1` phones have the button and the desktop does not.
+
+</details>
+
+<details>
+<summary>**`pxd-rp-mp`**</summary>
+
+Shows the **providers** button in the bottom-left corner of the profile card on Home while the VPN is connected. It opens the providers list (**Rule → providers**).
+
+| Property | Value |
+|----------|-------|
+| Type | `integer` |
+| Values | `1` to show; any other value hides it |
+| Not sent (or empty) | the phones' `pxa-rp-mp` decides, as in 2.0.0 and earlier |
+
+**Example:**
+
+```http
+pxd-rp-mp: 1
+```
+
+When sent, this header decides alone: with `pxd-rp-mp: 0` and `pxa-rp-mp: 1` phones have the button and the desktop does not.
 
 </details>
 

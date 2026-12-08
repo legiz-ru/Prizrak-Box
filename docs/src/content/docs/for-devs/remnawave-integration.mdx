@@ -33,11 +33,15 @@ Prizrak-Box identifies itself with a `User-Agent` of the following format on eve
 
 | Platform | User-Agent |
 |----------|------------|
-| Desktop | `prizrak-box/{version} (Desktop Build; {OS} OS; Prizrak-Core {core})` |
-| Android | `prizrak-box/{version} (Android Build; Prizrak-Core {core})` |
-| Apple | `prizrak-box/{version} (Apple Build; Prizrak-Core {core})` |
+| Desktop | `prizrak-box/v{version} (Desktop Build; {OS}; Prizrak-Core {core})` |
+| Android | `prizrak-box/v{version} (Android Build; Prizrak-Core {core})` |
+| Apple | `prizrak-box/v{version} (Apple Build; Prizrak-Core {core})` |
 
-For example, `prizrak-box/1.0.21-beta06 (Desktop Build; Windows OS; Prizrak-Core v1.19.33-r1)`.
+`{OS}` is `Windows OS`, `Linux OS` or `macOS`; Apple is the iPhone, the iPad and the Apple TV.
+
+For example, the iPhone's 2.0.0 sends `prizrak-box/v2.0.0 (Apple Build; Prizrak-Core v1.19.34-r3)`.
+
+The version always has a `v` in front. Android and the desktop 2.0.0 and earlier send it without one (`prizrak-box/2.0.0 (…)`), so a condition on the version itself should take both forms.
 
 The condition `prizrak-box/` matches all of them. Older versions sent a string with a `Clash-Meta/` prefix
 (`Clash-Meta/Prizrak-Box (...)`), so a rule written as `Clash-Meta/Prizrak-Box (` no longer matches new versions —
@@ -92,6 +96,18 @@ Use the following JSON as a template — it covers all headers supported by Priz
       },
       {
         "key": "pxa-rp-mp",
+        "value": "1"
+      },
+      {
+        "key": "pxd-global-mode-mp",
+        "value": "1"
+      },
+      {
+        "key": "pxd-conns-view-mp",
+        "value": "1"
+      },
+      {
+        "key": "pxd-rp-mp",
         "value": "1"
       }
     ]

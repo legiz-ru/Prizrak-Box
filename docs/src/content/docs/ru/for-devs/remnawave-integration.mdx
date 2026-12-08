@@ -33,11 +33,15 @@ Prizrak-Box представляется заголовком `User-Agent` сл�
 
 | Платформа | User-Agent |
 |-----------|------------|
-| Desktop | `prizrak-box/{версия} (Desktop Build; {ОС} OS; Prizrak-Core {ядро})` |
-| Android | `prizrak-box/{версия} (Android Build; Prizrak-Core {ядро})` |
-| Apple | `prizrak-box/{версия} (Apple Build; Prizrak-Core {ядро})` |
+| Desktop | `prizrak-box/v{версия} (Desktop Build; {ОС}; Prizrak-Core {ядро})` |
+| Android | `prizrak-box/v{версия} (Android Build; Prizrak-Core {ядро})` |
+| Apple | `prizrak-box/v{версия} (Apple Build; Prizrak-Core {ядро})` |
 
-Например, `prizrak-box/1.0.21-beta06 (Desktop Build; Windows OS; Prizrak-Core v1.19.33-r1)`.
+`{ОС}` — `Windows OS`, `Linux OS` или `macOS`; Apple — это iPhone, iPad и Apple TV.
+
+Например, iPhone с версией 2.0.0 присылает `prizrak-box/v2.0.0 (Apple Build; Prizrak-Core v1.19.34-r3)`.
+
+Перед версией всегда стоит `v`. Android и десктоп 2.0.0 и раньше присылают её без `v` (`prizrak-box/2.0.0 (…)`), поэтому условие на саму версию должно принимать обе формы.
 
 Условие `prizrak-box/` подходит для всех платформ. В старых версиях строка начиналась
 с префикса `Clash-Meta/` (`Clash-Meta/Prizrak-Box (...)`), поэтому правило с условием `Clash-Meta/Prizrak-Box (` перестанет
@@ -92,6 +96,18 @@ Prizrak-Box представляется заголовком `User-Agent` сл�
       },
       {
         "key": "pxa-rp-mp",
+        "value": "1"
+      },
+      {
+        "key": "pxd-global-mode-mp",
+        "value": "1"
+      },
+      {
+        "key": "pxd-conns-view-mp",
+        "value": "1"
+      },
+      {
+        "key": "pxd-rp-mp",
         "value": "1"
       }
     ]
