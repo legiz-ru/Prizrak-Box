@@ -2,10 +2,16 @@ name: Release App
 
 # Builds every platform from the private sources and publishes the release here:
 #   desktop (Windows / macOS / Linux) — legiz-ru/pxd-src; px pulls the private
-#     Go module legiz-ru/prizrak-go-kit;
+#     Go module legiz-ru/prizrak-go-kit; with core=rust px is the Rust backend
+#     (src-rs-backend over legiz-ru/prizrak-core-rs, checked out into its core/)
+#     and pxkit, the Go converters' sidecar, is built from the same module;
 #   Android — legiz-ru/pxa-src with prizrak-go-kit as its go-kit/ submodule;
 #     with core=rust also legiz-ru/prizrak-rs-kit, the Rust core
 #     legiz-ru/prizrak-core-rs in its core/ (the converters stay Go).
+# A core=rust desktop build names its files with -rust (windows-amd64-rust.msi,
+# macos-arm64-rust.zip, linux-amd64-rust.deb ...): no Go build's updater takes
+# one and no Rust build's takes a Go file; it never goes to the AUR or the
+# update feed.
 # Secrets: PRIVATE_SRC_TOKEN (fine-grained PAT, Contents: read on pxd-src,
 # pxa-src and prizrak-go-kit, and for core=rust on prizrak-rs-kit and
 # prizrak-core-rs); KEYSTORE_BASE64, SIGNING_* (Android);
@@ -52,7 +58,7 @@ on:
         type: boolean
         default: true
       core:
-        description: 'Android core: go (Prizrak-Core) or rust (prizrak-core-rs: Android only, desktop builds off, a pre-release with an -alphaN, -betaN or -rcN version; the app offers it to its pre-release channel, Obtainium to everyone)'
+        description: 'Core: go (Prizrak-Core) or rust (prizrak-core-rs: the desktop builds px-rs and names its files with -rust, no AUR and no update feed; a pre-release with an -alphaN, -betaN or -rcN version; the Android app offers it to its pre-release channel, Obtainium to everyone)'
         type: choice
         options:
           - go
@@ -148,20 +154,23 @@ jobs:
             echo "- versionName \`$v\`, versionCode \`$code\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # The Rust core builds Android only: the desktop has no Rust backend
-      # yet, so a desktop build stops the run here instead of quietly building
-      # Go. Its core is an alpha, so it is published as a pre-release only,
-      # under a version with a pre-release suffix and never into a release
-      # already out as stable: update_feed (stable.json) and the stable
-      # channels then never offer it. Published, it is not private, though:
-      # the Android app offers pre-releases to its pre-release channel (Debug's
-      # switch, or an active profile whose pxa-theme has pre-update=true, which
-      # the provider sets), Obtainium to everyone who added the app by the
-      # release's link (includePrereleases), and the desktop's pre-release
-      # channel takes it for the newest release though it has no desktop
-      # files. 2.1.0-alpha1 (versionCode 2010001) is above every 2.0.x, so
+      # core=rust builds the Rust core for Android and the Rust backend (px-rs)
+      # for the desktop. It is an alpha, so it is published as a pre-release
+      # only, under a version with a pre-release suffix and never into a
+      # release already out as stable: update_feed (stable.json) and the
+      # stable channels then never offer it. Its desktop files carry -rust
+      # in their names (a Go build's updater never matches them, and the
+      # shell built for the Rust backend looks for those names only, so it
+      # updates only to Rust builds), and publish_aur and update_feed skip
+      # it. Published, it is not private, though: the Android app offers
+      # pre-releases to its pre-release channel (Debug's switch, or an active
+      # profile whose pxa-theme has pre-update=true, which the provider
+      # sets), Obtainium to everyone who added the app by the release's link
+      # (includePrereleases), and a Go desktop on the pre-release channel
+      # takes the release for the newest one though it has no file of its
+      # name. 2.1.0-alpha1 (versionCode 2010001) is above every 2.0.x, so
       # Android users who took it are offered no later 2.0.x Go build.
-      # dry_run keeps the APKs on the run. A release event is always Go.
+      # dry_run keeps the files on the run. A release event is always Go.
       - name: Core (Go or Rust)
         id: core
         env:
@@ -179,16 +188,8 @@ jobs:
           case "$CORE" in
             go) ;;
             rust)
-              desktop=""
-              if [ "$BUILD_WINDOWS" = true ]; then desktop="${desktop:+$desktop, }build_windows"; fi
-              if [ "$BUILD_MACOS" = true ]; then desktop="${desktop:+$desktop, }build_macos"; fi
-              if [ "$BUILD_LINUX" = true ]; then desktop="${desktop:+$desktop, }build_linux"; fi
-              if [ -n "$desktop" ]; then
-                echo "::error::core=rust builds Android only: the desktop has no Rust backend yet. Turn off $desktop and run again (the desktop builds with core=go)"
-                exit 1
-              fi
-              if [ "$BUILD_ANDROID" != true ]; then
-                echo "::error::core=rust builds Android only, and build_android is off: nothing to build"
+              if [ "$BUILD_WINDOWS" != true ] && [ "$BUILD_MACOS" != true ] && [ "$BUILD_LINUX" != true ] && [ "$BUILD_ANDROID" != true ]; then
+                echo "::error::core=rust: every platform is off, nothing to build"
                 exit 1
               fi
               if [ "$DRY_RUN" != true ]; then
@@ -196,17 +197,17 @@ jobs:
                   echo "::error::A Rust-core build goes out as a pre-release only: turn on prerelease (or dry_run)"
                   exit 1
                 fi
-                # A stable-looking tag would let update_feed write the Rust APKs
+                # A stable-looking tag would let update_feed write the Rust files
                 # into stable.json once the release is (or was) marked stable.
                 if ! [[ "${VERSION#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.?[0-9]+$ ]]; then
                   echo "::error::A Rust-core build needs a pre-release version (M.m.p-alphaN, -betaN or -rcN), not $VERSION"
                   exit 1
                 fi
                 # The old flow reuses a release that exists (gh release create
-                # fails quietly) and replaces its APKs: never a stable one's.
+                # fails quietly) and replaces its files: never a stable one's.
                 if state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$VERSION" --jq '.prerelease or .draft' 2> "$RUNNER_TEMP/release.err"); then
                   if [ "$state" != true ]; then
-                    echo "::error::Release $VERSION is already out as a stable release: a Rust-core build would replace its Android APKs. Pick a new version"
+                    echo "::error::Release $VERSION is already out as a stable release: a Rust-core build would replace its files. Pick a new version"
                     exit 1
                   fi
                 elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/release.err"; then
@@ -214,7 +215,7 @@ jobs:
                   echo "::error::Cannot tell whether release $VERSION exists"
                   exit 1
                 fi
-                echo "::warning::Rust-core pre-release $VERSION: the Android app offers it to its pre-release channel (Debug's switch, or a profile with pxa-theme pre-update=true) and Obtainium to everyone who added the app by the release's link; they are then offered no lower version (a later 2.0.x Go build). Desktop users on the pre-release channel see it as the newest release, without desktop files. dry_run keeps it off the releases"
+                echo "::warning::Rust-core pre-release $VERSION: the Android app offers it to its pre-release channel (Debug's switch, or a profile with pxa-theme pre-update=true) and Obtainium to everyone who added the app by the release's link; they are then offered no lower version (a later 2.0.x Go build). Desktop users on the Go build's pre-release channel see it as the newest release, but its files are named -rust and only a Rust desktop build takes them. No AUR, no update feed. dry_run keeps it off the releases"
               fi
               ;;
             *)
@@ -264,7 +265,7 @@ jobs:
             echo "- pxd-src \`$PXD_REF\` → \`$pxd\`"
             echo "- pxa-src \`$PXA_REF\` → \`$pxa\`"
             if [ "$CORE" = rust ]; then
-              echo '- **Rust core** (Android only)'
+              echo '- **Rust core**'
               echo "- prizrak-rs-kit \`$RS_KIT_REF\` → \`$rskit\`"
               echo "- prizrak-core-rs \`$CORE_RS_REF\` → \`$corers\`"
             fi
@@ -566,9 +567,12 @@ jobs:
     # exist once that job has uploaded them (and, for a run with release notes,
     # once the release itself has been published).
     needs: [setup, build_linux, release]
-    # Run only if Linux was built (or not skipped) and succeeded
+    # Run only if Linux was built (or not skipped) and succeeded; never for
+    # core=rust: its files are named -rust, and the package would move every
+    # Arch user of the AUR package to the Rust backend (DESIGN 15.6).
     if: |
       always() && !cancelled() &&
+      needs.setup.outputs.core != 'rust' &&
       needs.setup.result == 'success' &&
       needs.build_linux.result == 'success' &&
       needs.release.result == 'success'
@@ -737,6 +741,8 @@ jobs:
       APP_SPECIFIC_PASSWORD: ${{ secrets.APP_SPECIFIC_PASSWORD }}
       TEAM_ID: ${{ secrets.TEAM_ID }}
       MACOSX_DEPLOYMENT_TARGET: '11.0'
+      # core=rust: the files carry -rust (DESIGN 15.6)
+      SFX: ${{ needs.setup.outputs.core == 'rust' && '-rust' || '' }}
     steps:
       - name: Checkout pxd-src
         uses: actions/checkout@v4
@@ -744,6 +750,27 @@ jobs:
           repository: legiz-ru/pxd-src
           ref: ${{ needs.setup.outputs.pxd_sha }}
           token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          persist-credentials: false
+      # pxd_ref defaults to main: the Rust backend is on the branch it is
+      # developed on, or on main once merged.
+      - name: Check that pxd-src has the Rust backend (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        run: |
+          test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
+      # core=rust: the Rust core px-rs builds from its core/ (path
+      # dependencies), after pxd-src, whose checkout would clean it away.
+      # With its .git: the core's version is the time of its last commit.
+      # PRIVATE_SRC_TOKEN must read prizrak-core-rs besides pxd-src and
+      # prizrak-go-kit.
+      - name: Checkout prizrak-core-rs into src-rs-backend/core (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-core-rs
+          ref: ${{ needs.setup.outputs.core_rs_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: src-rs-backend/core
           persist-credentials: false
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
@@ -757,20 +784,58 @@ jobs:
           git config --global url."https://x-access-token:${PRIVATE_SRC_TOKEN}@github.com/legiz-ru/prizrak-go-kit".insteadOf "https://github.com/legiz-ru/prizrak-go-kit"
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: '${{ matrix.target }}' }
+      # The backend's own toolchain (src-rs-backend/rust-toolchain.toml, 1.99.0)
+      # next to the stable one the shell builds with; cargo picks it by the
+      # directory it runs in.
+      - name: Rust toolchain of the backend (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        working-directory: src-rs-backend
+        run: |
+          set -euo pipefail
+          tc=$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)
+          [ -n "$tc" ] || { echo "::error::no channel in src-rs-backend/rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$tc" --profile minimal --no-self-update
+          rustup target add --toolchain "$tc" '${{ matrix.target }}'
+          rustc --version
       - uses: Swatinem/rust-cache@v2
+        if: needs.setup.outputs.core != 'rust'
         with: { workspaces: 'src-rs -> target', key: '${{ matrix.target }}' }
+      # The core's crates sit under src-rs-backend/core: the cache leaves every
+      # package of the checkout out (this repository is public).
+      - uses: Swatinem/rust-cache@v2
+        if: needs.setup.outputs.core == 'rust'
+        with:
+          workspaces: |
+            src-rs -> target
+            src-rs-backend -> target
+          key: '${{ matrix.target }}-rust'
+          cache-bin: 'false'
       - name: Set Version
         run: echo "VERSION=${{ needs.setup.outputs.version }}" >> $GITHUB_ENV
       - name: Sync VERSION to package.json
         run: node build/sync-version.js
       - name: Refresh geo/model data
+        if: needs.setup.outputs.core != 'rust'
         run: |
           curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/Model.bin        https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin
           curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/geoip.metadb      https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
           curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/GeoSite.dat        https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat
           curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/BundleMRS.7z        https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/BundleMRS.7z
           curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/GeoLite2-ASN.mmdb  https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb
+      # The Rust backend embeds GeoSite.dat, ASN.mmdb and Model.bin from
+      # src-go/internal/em and the MaxMind-layout country.mmdb (PX_COUNTRY_MMDB);
+      # geoip.metadb and BundleMRS.7z, which the Rust core cannot use, stay out
+      # (DESIGN 15.4).
+      - name: Refresh geo/model data (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        run: |
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/Model.bin        https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/GeoSite.dat        https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/GeoLite2-ASN.mmdb  https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb
+          curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" -o src-go/internal/em/Country.mmdb        https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb
       - name: Build px + px-service
+        if: needs.setup.outputs.core != 'rust'
         env: { GOARCH: '${{ matrix.arch }}' }
         run: |
           (cd src-go && go mod download github.com/legiz-ru/prizrak-go-kit)
@@ -780,7 +845,31 @@ jobs:
           CORE=$(sed -n 's#^replace github.com/metacubex/mihomo => github.com/legiz-ru/Prizrak-Core \(v[^ ]*\)$#\1#p' src-go/go.mod); test -n "$CORE"
           (cd src-go && CGO_ENABLED=0 go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=${{ env.VERSION }} -X github.com/metacubex/mihomo/constant.Version=$CORE" -o px .)
           (cd src-service && CGO_ENABLED=0 go build -ldflags="-s -w" -o px-service .)
+      # core=rust: pxkit (the converters, Go, same module pin as the Go px),
+      # the built-in templates px-rs embeds, and px-service (Go).
+      - name: Build pxkit + px-service (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        env: { GOARCH: '${{ matrix.arch }}', CGO_ENABLED: '0' }
+        run: |
+          mkdir -p dist
+          (cd src-go && go mod download github.com/legiz-ru/prizrak-go-kit && \
+            go build -trimpath -ldflags="-s -w" -o ../dist/pxkit github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit)
+          src-go/kit_core_check.sh
+          (cd src-go && go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin)
+          (cd src-service && go build -ldflags="-s -w" -o px-service .)
+      - name: Build px (Rust backend, core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        env:
+          PX_VERSION: ${{ env.VERSION }}
+          PX_COUNTRY_MMDB: ${{ github.workspace }}/src-go/internal/em/Country.mmdb
+        run: |
+          cd src-rs-backend
+          cargo build --profile px --locked --target ${{ matrix.target }} -p px --features embed-assets
+          file "target/${{ matrix.target }}/px/px"
       - name: Build Rust + Slint app
+        env:
+          # the shell then updates only to -rust files
+          PX_CORE: ${{ needs.setup.outputs.core }}
         run: |
           cd src-rs
           cargo build --release --locked --target ${{ matrix.target }}
@@ -789,6 +878,9 @@ jobs:
           npm install --no-audit --no-fund
           node build/gen-icons.mjs
       - name: Assemble .app
+        env:
+          PX_BIN: ${{ needs.setup.outputs.core == 'rust' && format('{0}/src-rs-backend/target/{1}/px/px', github.workspace, matrix.target) || '' }}
+          PXKIT_BIN: ${{ needs.setup.outputs.core == 'rust' && format('{0}/dist/pxkit', github.workspace) || '' }}
         run: src-rs/packaging/macos/build-app.sh "src-rs/target/${{ matrix.target }}/release/prizrak-box" "$VERSION"
       - name: Sign (if certificate secrets are present)
         run: |
@@ -813,8 +905,13 @@ jobs:
           APP="Prizrak-Box.app"
           ENT="$RUNNER_TEMP/entitlements.mac.plist"
           tr -d '\r' < build/entitlements.mac.plist > "$ENT"
+          # pxkit (core=rust) is signed with the same entitlements: LuaJIT in
+          # the Rust core needs allow-jit and allow-unsigned-executable-memory
+          # under the hardened runtime (build/entitlements.mac.plist has them).
+          bins=("$APP/Contents/MacOS/px" "$APP/Contents/MacOS/px-service")
+          if [ -f "$APP/Contents/MacOS/pxkit" ]; then bins+=("$APP/Contents/MacOS/pxkit"); fi
           codesign --force --options runtime --timestamp \
-            --entitlements "$ENT" --sign "$IDENTITY" "$APP/Contents/MacOS/px" "$APP/Contents/MacOS/px-service"
+            --entitlements "$ENT" --sign "$IDENTITY" "${bins[@]}"
           codesign --force --deep --options runtime --timestamp \
             --entitlements "$ENT" --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
@@ -831,19 +928,19 @@ jobs:
       - name: Package .zip + .dmg
         run: |
           set -euo pipefail
-          zip -qr "macos-${{ matrix.arch }}.zip" "Prizrak-Box.app"
+          zip -qr "macos-${{ matrix.arch }}${SFX}.zip" "Prizrak-Box.app"
           if [ -z "${MACOS_CERTIFICATE:-}" ]; then export PB_UNSIGNED=1; fi
-          node src-rs/packaging/macos/create-macos-dmg.mjs ${{ matrix.arch }} macos-${{ matrix.arch }}.dmg
+          node src-rs/packaging/macos/create-macos-dmg.mjs ${{ matrix.arch }} macos-${{ matrix.arch }}${SFX}.dmg
           if [ -n "${MACOS_CERTIFICATE:-}" ]; then
             IDENTITY=$(security find-identity -v -p codesigning "$HOME/Library/Keychains/ci-signing.keychain-db" | head -n 1 | sed -E 's/^.*"(.+)"$/\1/')
-            codesign --force --timestamp --sign "$IDENTITY" "macos-${{ matrix.arch }}.dmg" || true
+            codesign --force --timestamp --sign "$IDENTITY" "macos-${{ matrix.arch }}${SFX}.dmg" || true
           fi
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
           path: |
-            macos-${{ matrix.arch }}.zip
-            macos-${{ matrix.arch }}.dmg
+            macos-${{ matrix.arch }}${{ env.SFX }}.zip
+            macos-${{ matrix.arch }}${{ env.SFX }}.dmg
       - name: Cancel workflow on failure
         if: ${{ failure() }}
         env:
@@ -865,6 +962,10 @@ jobs:
             msiarch: arm64
             target: aarch64-pc-windows-msvc
     runs-on: windows-latest
+    env:
+      # core=rust: the files carry -rust (DESIGN 15.6)
+      SFX: ${{ needs.setup.outputs.core == 'rust' && '-rust' || '' }}
+      CORE: ${{ needs.setup.outputs.core }}
     steps:
       - name: Checkout pxd-src
         uses: actions/checkout@v4
@@ -872,6 +973,25 @@ jobs:
           repository: legiz-ru/pxd-src
           ref: ${{ needs.setup.outputs.pxd_sha }}
           token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          persist-credentials: false
+      # pxd_ref defaults to main: the Rust backend is on the branch it is
+      # developed on, or on main once merged.
+      - name: Check that pxd-src has the Rust backend (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        run: |
+          test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
+      # core=rust: the Rust core px-rs builds from its core/ (path
+      # dependencies), after pxd-src, whose checkout would clean it away.
+      # With its .git: the core's version is the time of its last commit.
+      - name: Checkout prizrak-core-rs into src-rs-backend/core (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-core-rs
+          ref: ${{ needs.setup.outputs.core_rs_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: src-rs-backend/core
           persist-credentials: false
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
@@ -885,18 +1005,45 @@ jobs:
           git config --global url."https://x-access-token:${PRIVATE_SRC_TOKEN}@github.com/legiz-ru/prizrak-go-kit".insteadOf "https://github.com/legiz-ru/prizrak-go-kit"
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: '${{ matrix.target }}' }
+      # The backend's own toolchain (src-rs-backend/rust-toolchain.toml, 1.99.0)
+      # next to the stable one the shell builds with; cargo picks it by the
+      # directory it runs in.
+      - name: Rust toolchain of the backend (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        working-directory: src-rs-backend
+        run: |
+          set -euo pipefail
+          tc=$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)
+          [ -n "$tc" ] || { echo "::error::no channel in src-rs-backend/rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$tc" --profile minimal --no-self-update
+          rustup target add --toolchain "$tc" '${{ matrix.target }}'
+          rustc --version
       - uses: Swatinem/rust-cache@v2
+        if: needs.setup.outputs.core != 'rust'
         with:
           workspaces: |
             src-rs -> target
             src-setup -> target
           key: '${{ matrix.target }}'
+      # The core's crates sit under src-rs-backend/core: the cache leaves every
+      # package of the checkout out (this repository is public).
+      - uses: Swatinem/rust-cache@v2
+        if: needs.setup.outputs.core == 'rust'
+        with:
+          workspaces: |
+            src-rs -> target
+            src-setup -> target
+            src-rs-backend -> target
+          key: '${{ matrix.target }}-rust'
+          cache-bin: 'false'
       - name: Set Version
         shell: bash
         run: echo "VERSION=${{ needs.setup.outputs.version }}" >> $GITHUB_ENV
       - name: Sync VERSION to package.json
         run: node build/sync-version.js
       - name: Refresh geo/model data
+        if: needs.setup.outputs.core != 'rust'
         shell: pwsh
         run: |
           function Fetch($uri, $out) {
@@ -911,7 +1058,27 @@ jobs:
           Fetch "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat" "src-go/internal/em/GeoSite.dat"
           Fetch "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/BundleMRS.7z" "src-go/internal/em/BundleMRS.7z"
           Fetch "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb" "src-go/internal/em/GeoLite2-ASN.mmdb"
+      # The Rust backend embeds GeoSite.dat, ASN.mmdb and Model.bin from
+      # src-go/internal/em and the MaxMind-layout country.mmdb (PX_COUNTRY_MMDB);
+      # geoip.metadb and BundleMRS.7z, which the Rust core cannot use, stay out
+      # (DESIGN 15.4).
+      - name: Refresh geo/model data (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: pwsh
+        run: |
+          function Fetch($uri, $out) {
+            $headers = @{ Authorization = "token ${{ secrets.GITHUB_TOKEN }}" }
+            for ($i = 1; $i -le 4; $i++) {
+              try { Invoke-WebRequest -Uri $uri -Headers $headers -OutFile $out; return }
+              catch { if ($i -eq 4) { throw }; Write-Host "Attempt $i failed, retrying in 5s..."; Start-Sleep 5 }
+            }
+          }
+          Fetch "https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin" "src-go/internal/em/Model.bin"
+          Fetch "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat" "src-go/internal/em/GeoSite.dat"
+          Fetch "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb" "src-go/internal/em/GeoLite2-ASN.mmdb"
+          Fetch "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" "src-go/internal/em/Country.mmdb"
       - name: Build px + px-service
+        if: needs.setup.outputs.core != 'rust'
         shell: pwsh
         # GOAMD64=v1: the core has to run on x86-64 CPUs without AVX2 (ignored on arm64)
         env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1 }
@@ -926,8 +1093,68 @@ jobs:
           $core = $m.Matches[0].Groups[1].Value
           cd src-go;       $env:CGO_ENABLED='0'; go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=$env:VERSION -X github.com/metacubex/mihomo/constant.Version=$core" -o px.exe .; cd ..
           cd src-service;  $env:CGO_ENABLED='0'; go build -ldflags="-s -w" -o px-service.exe .;   cd ..
+      # core=rust: pxkit (the converters, Go, same module pin as the Go px), the
+      # built-in templates px-rs embeds, and px-service (Go).
+      - name: Build pxkit + px-service (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: pwsh
+        env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1, CGO_ENABLED: '0' }
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          cd src-go
+          go mod download github.com/legiz-ru/prizrak-go-kit
+          if ($LASTEXITCODE) { throw 'go mod download' }
+          go build -trimpath -ldflags="-s -w" -o ../dist/pxkit.exe github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit
+          if ($LASTEXITCODE) { throw 'go build pxkit' }
+          go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin
+          if ($LASTEXITCODE) { throw 'templates' }
+          cd ..
+          go run build/winres.go -ico build/appicon.ico -arch $env:GOARCH -desc "Prizrak-Box Service" -file px-service.exe -version $env:VERSION.TrimStart('v') -out "src-service/rsrc_windows_$env:GOARCH.syso"
+          cd src-service; go build -ldflags="-s -w" -o px-service.exe .; cd ..
+          if ($LASTEXITCODE) { throw 'go build px-service' }
+      # The signed Wintun the core would download itself, fetched with its own
+      # script (SHA-256 checked) so the build is reproducible; px-rs's px.exe
+      # embeds it and it also goes next to px.exe, so the core extracts nothing
+      # under Program Files (core docs/tun.md).
+      - name: Fetch wintun.dll (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        run: |
+          set -euo pipefail
+          src-rs-backend/core/scripts/fetch-wintun.sh --target '${{ matrix.target }}' --outdir dist/wintun
+          test -s dist/wintun/wintun.dll
+      - name: Build px.exe (Rust backend, core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: pwsh
+        env:
+          PX_VERSION: ${{ env.VERSION }}
+          PX_COUNTRY_MMDB: ${{ github.workspace }}\src-go\internal\em\Country.mmdb
+          PRIZRAK_WINTUN_DLL: ${{ github.workspace }}\dist\wintun\wintun.dll
+        run: |
+          cd src-rs-backend
+          cargo build --profile px --locked --target ${{ matrix.target }} -p px --features embed-assets
+          if ($LASTEXITCODE) { throw 'cargo build px' }
+      # With USER32 or GDI32 loaded, Windows never calls the console handler
+      # for logoff and shutdown, so px would not run its shutdown (DESIGN 3.3,
+      # 15.5); SHELL32 goes with them. What the core's crates link is seen only
+      # in the whole px.exe.
+      - name: Check the DLLs px.exe imports (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          if (-not $dumpbin) { throw "dumpbin.exe not found under $vs" }
+          $exe = "src-rs-backend/target/${{ matrix.target }}/px/px.exe"
+          $dlls = & $dumpbin.FullName /nologo /imports $exe | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[\w.-]+\.dll$' } | Sort-Object -Unique
+          'px.exe imports: ' + ($dlls -join ', ')
+          $bad = @($dlls | Where-Object { $_ -match '^(user32|gdi32|shell32)\.dll$' })
+          if ($bad) { throw ('px.exe imports ' + ($bad -join ', ') + ': Windows would never call its console handler for logoff and shutdown') }
       - name: Build Rust + Slint app (Prizrak-Box.exe with icon + version)
         shell: pwsh
+        env:
+          # the shell then updates only to -rust files
+          PX_CORE: ${{ needs.setup.outputs.core }}
         run: |
           cd src-rs
           cargo build --release --locked --target ${{ matrix.target }}
@@ -937,7 +1164,13 @@ jobs:
           $dir = "out/Prizrak-Box-win32-${{ matrix.msiarch }}"
           New-Item -ItemType Directory -Force -Path "$dir/resources" | Out-Null
           Copy-Item "src-rs/target/${{ matrix.target }}/release/prizrak-box.exe" "$dir/Prizrak-Box.exe"
-          Copy-Item src-go/px.exe                 "$dir/resources/px.exe"
+          if ($env:CORE -eq 'rust') {
+            Copy-Item "src-rs-backend/target/${{ matrix.target }}/px/px.exe" "$dir/resources/px.exe"
+            Copy-Item dist/pxkit.exe                "$dir/resources/pxkit.exe"
+            Copy-Item dist/wintun/wintun.dll        "$dir/resources/wintun.dll"
+          } else {
+            Copy-Item src-go/px.exe                 "$dir/resources/px.exe"
+          }
           Copy-Item src-service/px-service.exe    "$dir/resources/px-service.exe"
           # Visual C++ runtime next to Prizrak-Box.exe (app-local, as Microsoft allows):
           # the exe needs vcruntime140 / msvcp140, a clean Windows has neither.
@@ -975,7 +1208,7 @@ jobs:
           $env:PATH = "C:\wix;$env:PATH"
           npm install --no-audit --no-fund
           node installer/build-msi.js
-          Copy-Item "out/msi/${{ matrix.msiarch }}/windows-${{ matrix.msiarch }}.msi" "windows-${{ matrix.arch }}.msi"
+          Copy-Item "out/msi/${{ matrix.msiarch }}/windows-${{ matrix.msiarch }}.msi" "windows-${{ matrix.arch }}$env:SFX.msi"
       - name: Build the installer (src-setup, prizrak-box-setup-win-<arch>.exe)
         shell: pwsh
         run: |
@@ -987,24 +1220,24 @@ jobs:
           cargo build --release --locked --target ${{ matrix.target }}
           cd ..
           $stub = [IO.File]::ReadAllBytes("src-setup/target/${{ matrix.target }}/release/prizrak-box-setup.exe")
-          $msi = [IO.File]::ReadAllBytes("windows-${{ matrix.arch }}.msi")
-          $out = [IO.File]::Create("prizrak-box-setup-win-${{ matrix.arch }}.exe")
+          $msi = [IO.File]::ReadAllBytes("windows-${{ matrix.arch }}$env:SFX.msi")
+          $out = [IO.File]::Create("prizrak-box-setup-win-${{ matrix.arch }}$env:SFX.exe")
           $out.Write($stub, 0, $stub.Length)
           $out.Write($msi, 0, $msi.Length)
           $out.Write([BitConverter]::GetBytes([UInt64]$msi.Length), 0, 8)
           $out.Write([Text.Encoding]::ASCII.GetBytes('PXMSI001'), 0, 8)
           $out.Close()
-          Get-Item "prizrak-box-setup-win-${{ matrix.arch }}.exe" | ForEach-Object { '{0}  {1:N0} bytes' -f $_.Name, $_.Length }
+          Get-Item "prizrak-box-setup-win-${{ matrix.arch }}$env:SFX.exe" | ForEach-Object { '{0}  {1:N0} bytes' -f $_.Name, $_.Length }
       - name: Stage portable zip
         shell: pwsh
-        run: Compress-Archive -Path "out/Prizrak-Box-win32-${{ matrix.msiarch }}/*" -DestinationPath "windows-${{ matrix.arch }}.zip" -Force
+        run: Compress-Archive -Path "out/Prizrak-Box-win32-${{ matrix.msiarch }}/*" -DestinationPath "windows-${{ matrix.arch }}$env:SFX.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.arch }}
           path: |
-            prizrak-box-setup-win-${{ matrix.arch }}.exe
-            windows-${{ matrix.arch }}.msi
-            windows-${{ matrix.arch }}.zip
+            prizrak-box-setup-win-${{ matrix.arch }}${{ env.SFX }}.exe
+            windows-${{ matrix.arch }}${{ env.SFX }}.msi
+            windows-${{ matrix.arch }}${{ env.SFX }}.zip
       - name: Cancel workflow on failure
         if: ${{ failure() }}
         env:
@@ -1024,6 +1257,10 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
+    env:
+      # core=rust: the files carry -rust (DESIGN 15.6)
+      SFX: ${{ needs.setup.outputs.core == 'rust' && '-rust' || '' }}
+      CORE: ${{ needs.setup.outputs.core }}
     # The binary needs the glibc of the system it is linked on. AlmaLinux 8 has
     # glibc 2.28: RED OS 7.3, Astra Linux 1.7, Debian 10+, Ubuntu 20.04+,
     # RHEL / Alma / Rocky 8+, Fedora 29+. Ubuntu 22.04 (glibc 2.35) left out
@@ -1045,6 +1282,12 @@ jobs:
           # would refuse it (dubious ownership): go build could not stamp the
           # commit (exit status 128); actions/checkout allows it only for itself.
           git config --global --add safe.directory '*'
+      # core=rust: BoringSSL (boring-sys) builds with cmake and a C++ compiler
+      # (gcc-toolset-13 is there), its bindgen needs libclang.
+      - name: Build dependencies for the Rust core (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        timeout-minutes: 15
+        run: dnf -y -q install cmake clang-devel
       # Skia calls the FreeType 2.10+ colour-font API (FT_Palette_Select,
       # FT_Get_Color_Glyph_Layer); EL8 has 2.9.1. Linking against 2.13.2 built here
       # leaves the runtime need as it was on Ubuntu: the system libfreetype.so.6, 2.10+.
@@ -1063,6 +1306,25 @@ jobs:
           ref: ${{ needs.setup.outputs.pxd_sha }}
           token: ${{ secrets.PRIVATE_SRC_TOKEN }}
           persist-credentials: false
+      # pxd_ref defaults to main: the Rust backend is on the branch it is
+      # developed on, or on main once merged.
+      - name: Check that pxd-src has the Rust backend (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        run: |
+          test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
+      # core=rust: the Rust core px-rs builds from its core/ (path
+      # dependencies), after pxd-src, whose checkout would clean it away.
+      # With its .git: the core's version is the time of its last commit.
+      - name: Checkout prizrak-core-rs into src-rs-backend/core (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-core-rs
+          ref: ${{ needs.setup.outputs.core_rs_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: src-rs-backend/core
+          persist-credentials: false
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - uses: actions/setup-go@v6
@@ -1074,20 +1336,57 @@ jobs:
           echo "GOPRIVATE=github.com/legiz-ru/prizrak-go-kit" >> "$GITHUB_ENV"
           git config --global url."https://x-access-token:${PRIVATE_SRC_TOKEN}@github.com/legiz-ru/prizrak-go-kit".insteadOf "https://github.com/legiz-ru/prizrak-go-kit"
       - uses: dtolnay/rust-toolchain@stable
+      # The backend's own toolchain (src-rs-backend/rust-toolchain.toml, 1.99.0)
+      # next to the stable one the shell builds with; cargo picks it by the
+      # directory it runs in.
+      - name: Rust toolchain of the backend (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        working-directory: src-rs-backend
+        run: |
+          set -euo pipefail
+          tc=$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' rust-toolchain.toml | head -n1)
+          [ -n "$tc" ] || { echo "::error::no channel in src-rs-backend/rust-toolchain.toml"; exit 1; }
+          rustup toolchain install "$tc" --profile minimal --no-self-update
+          rustc --version
       - uses: Swatinem/rust-cache@v2
+        if: needs.setup.outputs.core != 'rust'
         with: { workspaces: 'src-rs -> target', key: 'linux-${{ matrix.arch }}-el8' }
+      # The core's crates sit under src-rs-backend/core: the cache leaves every
+      # package of the checkout out (this repository is public).
+      - uses: Swatinem/rust-cache@v2
+        if: needs.setup.outputs.core == 'rust'
+        with:
+          workspaces: |
+            src-rs -> target
+            src-rs-backend -> target
+          key: 'linux-${{ matrix.arch }}-el8-rust'
+          cache-bin: 'false'
       - name: Set Version
         run: echo "VERSION=${{ needs.setup.outputs.version }}" >> $GITHUB_ENV
       - name: Sync VERSION to package.json
         run: node build/sync-version.js
       - name: Refresh geo/model data
+        if: needs.setup.outputs.core != 'rust'
         run: |
           wget -qO src-go/internal/em/Model.bin        --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin
           wget -qO src-go/internal/em/geoip.metadb     --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.metadb
           wget -qO src-go/internal/em/GeoSite.dat      --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat
           wget -qO src-go/internal/em/BundleMRS.7z     --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/BundleMRS.7z
           wget -qO src-go/internal/em/GeoLite2-ASN.mmdb --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb
+      # The Rust backend embeds GeoSite.dat, ASN.mmdb and Model.bin from
+      # src-go/internal/em and the MaxMind-layout country.mmdb (PX_COUNTRY_MMDB);
+      # geoip.metadb and BundleMRS.7z, which the Rust core cannot use, stay out
+      # (DESIGN 15.4).
+      - name: Refresh geo/model data (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        run: |
+          wget -qO src-go/internal/em/Model.bin        --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/vernesong/mihomo/releases/download/LightGBM-Model/Model.bin
+          wget -qO src-go/internal/em/GeoSite.dat      --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat
+          wget -qO src-go/internal/em/GeoLite2-ASN.mmdb --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb
+          wget -qO src-go/internal/em/Country.mmdb     --tries=4 --waitretry=5 --header="Authorization: token ${{ secrets.GITHUB_TOKEN }}" https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb
       - name: Build px + px-service
+        if: needs.setup.outputs.core != 'rust'
         # GOAMD64=v1: the core has to run on x86-64 CPUs without AVX2 (ignored on arm64)
         env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1 }
         run: |
@@ -1096,7 +1395,30 @@ jobs:
           CORE=$(sed -n 's#^replace github.com/metacubex/mihomo => github.com/legiz-ru/Prizrak-Core \(v[^ ]*\)$#\1#p' src-go/go.mod); test -n "$CORE"
           (cd src-go && CGO_ENABLED=0 go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=${{ env.VERSION }} -X github.com/metacubex/mihomo/constant.Version=$CORE" -o px .)
           (cd src-service && CGO_ENABLED=0 go build -ldflags="-s -w" -o px-service .)
+      # core=rust: pxkit (the converters, Go, same module pin as the Go px), the
+      # built-in templates px-rs embeds, and px-service (Go).
+      - name: Build pxkit + px-service (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1, CGO_ENABLED: '0' }
+        run: |
+          mkdir -p dist
+          (cd src-go && go mod download github.com/legiz-ru/prizrak-go-kit && \
+            go build -trimpath -ldflags="-s -w" -o ../dist/pxkit github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit)
+          src-go/kit_core_check.sh
+          (cd src-go && go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin)
+          (cd src-service && go build -ldflags="-s -w" -o px-service .)
+      - name: Build px (Rust backend, core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        env:
+          PX_VERSION: ${{ env.VERSION }}
+          PX_COUNTRY_MMDB: ${{ github.workspace }}/src-go/internal/em/Country.mmdb
+        run: |
+          cd src-rs-backend
+          cargo build --profile px --locked -p px --features embed-assets
       - name: Build Rust + Slint app
+        env:
+          # the shell then updates only to -rust files
+          PX_CORE: ${{ needs.setup.outputs.core }}
         run: |
           cd src-rs
           cargo build --release --locked
@@ -1104,16 +1426,21 @@ jobs:
         run: |
           set -e
           check() {
-            need="$(objdump -T src-rs/target/release/prizrak-box | grep -oE "$1"'_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n1)"
-            echo "The binary needs $need (limit $2)"
+            need="$(objdump -T "$3" | grep -oE "$1"'_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n1)"
+            echo "$3 needs $need (limit $2)"
             [ -n "$need" ]
             if [ "$(printf '%s\n' "$need" "$2" | sort -V | tail -n1)" != "$2" ]; then
-              echo "::error::The binary needs $need, newer than $2"
+              echo "::error::$3 needs $need, newer than $2"
               exit 1
             fi
           }
-          check GLIBC GLIBC_2.28
-          check GLIBCXX GLIBCXX_3.4.25
+          check GLIBC GLIBC_2.28 src-rs/target/release/prizrak-box
+          check GLIBCXX GLIBCXX_3.4.25 src-rs/target/release/prizrak-box
+          # px-rs links glibc, libstdc++ (BoringSSL) and libm only
+          if [ "$CORE" = rust ]; then
+            check GLIBC GLIBC_2.28 src-rs-backend/target/px/px
+            check GLIBCXX GLIBCXX_3.4.25 src-rs-backend/target/px/px
+          fi
       - name: Package deb + rpm + Arch (nfpm)
         run: |
           set -e
@@ -1123,17 +1450,26 @@ jobs:
           export PKG_ARCH='${{ matrix.arch }}'
           export PKG_VERSION="$(node -p "require('./package.json').version")"
           CFG=src-rs/packaging/linux/nfpm.yaml
+          export PX_BIN=src-go/px
+          if [ "$CORE" = rust ]; then
+            export PX_BIN=src-rs-backend/target/px/px
+            export PXKIT_BIN=dist/pxkit
+            # the sidecar's entry replaces the marker line of nfpm.yaml
+            CFG=nfpm-rust.yaml
+            awk '{ if ($0 == "  # PXKIT_ENTRY") { print "  - src: ${PXKIT_BIN}"; print "    expand: true"; print "    dst: /usr/lib/prizrak-box/pxkit"; print "    file_info: { mode: 0755 }" } else print }' src-rs/packaging/linux/nfpm.yaml > "$CFG"
+            grep -qF 'src: ${PXKIT_BIN}' "$CFG" || { echo "::error::no PXKIT_ENTRY marker in nfpm.yaml"; exit 1; }
+          fi
           # deb / rpm: a pre-release as 2.0.0~rc02, which both sort below 2.0.0
           # (2.0.0-rc02 sorts above it, and the stable release then looks like
           # a downgrade to apt / dnf and to the in-app update)
-          PKG_VERSION="${PKG_VERSION//-/\~}" "$NFPM" pkg -p deb -f "$CFG" -t "linux-${{ matrix.arch }}.deb"
-          PKG_VERSION="${PKG_VERSION//-/\~}" "$NFPM" pkg -p rpm -f "$CFG" -t "linux-${{ matrix.arch }}.rpm"
-          PKG_VERSION="${PKG_VERSION//-/_}" "$NFPM" pkg -p archlinux -f "$CFG" -t "linux-${{ matrix.arch }}-aur.tar.zst"
+          PKG_VERSION="${PKG_VERSION//-/\~}" "$NFPM" pkg -p deb -f "$CFG" -t "linux-${{ matrix.arch }}${SFX}.deb"
+          PKG_VERSION="${PKG_VERSION//-/\~}" "$NFPM" pkg -p rpm -f "$CFG" -t "linux-${{ matrix.arch }}${SFX}.rpm"
+          PKG_VERSION="${PKG_VERSION//-/_}" "$NFPM" pkg -p archlinux -f "$CFG" -t "linux-${{ matrix.arch }}${SFX}-aur.tar.zst"
       - name: Validate Release Assets
         run: |
           set -e
           missing=0
-          for file in "linux-${{ matrix.arch }}.deb" "linux-${{ matrix.arch }}.rpm" "linux-${{ matrix.arch }}-aur.tar.zst"; do
+          for file in "linux-${{ matrix.arch }}${SFX}.deb" "linux-${{ matrix.arch }}${SFX}.rpm" "linux-${{ matrix.arch }}${SFX}-aur.tar.zst"; do
             if [ ! -s "$file" ]; then
               echo "Missing or empty Linux artifact: $file" >&2
               missing=1
@@ -1144,9 +1480,9 @@ jobs:
         with:
           name: linux-${{ matrix.arch }}
           path: |
-            linux-${{ matrix.arch }}.deb
-            linux-${{ matrix.arch }}.rpm
-            linux-${{ matrix.arch }}-aur.tar.zst
+            linux-${{ matrix.arch }}${{ env.SFX }}.deb
+            linux-${{ matrix.arch }}${{ env.SFX }}.rpm
+            linux-${{ matrix.arch }}${{ env.SFX }}-aur.tar.zst
       # no gh in the container: the same cancel through the REST API
       - name: Cancel workflow on failure
         if: ${{ failure() }}
@@ -1190,6 +1526,7 @@ jobs:
           VERSION: ${{ needs.setup.outputs.version }}
           NOTES_B64: ${{ github.event_name == 'workflow_dispatch' && inputs.release_notes_b64 || '' }}
           PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          CORE: ${{ needs.setup.outputs.core }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
@@ -1199,6 +1536,12 @@ jobs:
             const fs = require('fs');
             const path = require('path');
             const dedent = s => s.replace(/\n {12}/g, '\n').replace(/^ {12}/m, '');
+            // core=rust: the desktop files carry -rust (DESIGN 15.6)
+            const rust = process.env.CORE === 'rust';
+            const sfx = rust ? '-rust' : '';
+            const coreNote = rust
+              ? '**Rust core build** (prizrak-core-rs; the desktop files are named `-rust`: they update only to Rust builds, a Go install is moved by installing one by hand). Go build: the other releases.'
+              : '';
 
             // Run started from workflow_dispatch with release notes: nothing exists
             // yet. The release is built up as a draft (invisible to users), gets its
@@ -1254,6 +1597,8 @@ jobs:
 
             </div>
 
+            ${coreNote}
+
             **Download based on your OS:**
 
             <div align=left>
@@ -1271,30 +1616,30 @@ jobs:
                     <tr>
                         <td>Windows</td>
                         <td>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/prizrak-box-setup-win-amd64.exe"><img src="https://img.shields.io/badge/Setup-x64-2d7d9a.svg?logo=wattpad"></a><br>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/prizrak-box-setup-win-arm64.exe"><img src="https://img.shields.io/badge/Setup-arm-2d7d9a.svg?logo=wattpad"></a><br>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/windows-amd64.zip"><img src="https://img.shields.io/badge/Portable-x64-67b7d1.svg?logo=wattpad"></a><br>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/windows-arm64.zip"><img src="https://img.shields.io/badge/Portable-arm-67b7d1.svg?logo=wattpad"></a>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/prizrak-box-setup-win-amd64${sfx}.exe"><img src="https://img.shields.io/badge/Setup-x64-2d7d9a.svg?logo=wattpad"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/prizrak-box-setup-win-arm64${sfx}.exe"><img src="https://img.shields.io/badge/Setup-arm-2d7d9a.svg?logo=wattpad"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/windows-amd64${sfx}.zip"><img src="https://img.shields.io/badge/Portable-x64-67b7d1.svg?logo=wattpad"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/windows-arm64${sfx}.zip"><img src="https://img.shields.io/badge/Portable-arm-67b7d1.svg?logo=wattpad"></a>
                         </td>
                     </tr>
                     <tr>
                         <td>macOS</td>
                         <td>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-arm64.dmg"><img src="https://img.shields.io/badge/DMG-Apple%20Silicon-%23000000.svg?logo=apple"></a><br>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-amd64.dmg"><img src="https://img.shields.io/badge/DMG-Intel%20X64-%2300A9E0.svg?logo=apple"></a><br>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-arm64.zip"><img src="https://img.shields.io/badge/ZIP-Apple%20Silicon-%23000000.svg?logo=apple"></a><br>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-amd64.zip"><img src="https://img.shields.io/badge/ZIP-Intel%20X64-%2300A9E0.svg?logo=apple"></a>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-arm64${sfx}.dmg"><img src="https://img.shields.io/badge/DMG-Apple%20Silicon-%23000000.svg?logo=apple"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-amd64${sfx}.dmg"><img src="https://img.shields.io/badge/DMG-Intel%20X64-%2300A9E0.svg?logo=apple"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-arm64${sfx}.zip"><img src="https://img.shields.io/badge/ZIP-Apple%20Silicon-%23000000.svg?logo=apple"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/macos-amd64${sfx}.zip"><img src="https://img.shields.io/badge/ZIP-Intel%20X64-%2300A9E0.svg?logo=apple"></a>
                         </td>
                     </tr>
                     <tr>
                         <td>Linux</td>
                         <td>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-amd64.deb"><img src="https://img.shields.io/badge/DebPackage-x64-FF9966.svg?logo=debian"></a>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-amd64.rpm"><img src="https://img.shields.io/badge/RpmPackage-x64-F1B42F.svg?logo=redhat"></a>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-amd64-aur.tar.zst"><img src="https://img.shields.io/badge/ArchPackage-x64-1793D1.svg?logo=archlinux"></a><br>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-arm64.deb"><img src="https://img.shields.io/badge/DebPackage-arm64-FF9966.svg?logo=debian"></a>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-arm64.rpm"><img src="https://img.shields.io/badge/RpmPackage-arm64-F1B42F.svg?logo=redhat"></a>
-                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-arm64-aur.tar.zst"><img src="https://img.shields.io/badge/ArchPackage-arm64-1793D1.svg?logo=archlinux"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-amd64${sfx}.deb"><img src="https://img.shields.io/badge/DebPackage-x64-FF9966.svg?logo=debian"></a>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-amd64${sfx}.rpm"><img src="https://img.shields.io/badge/RpmPackage-x64-F1B42F.svg?logo=redhat"></a>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-amd64${sfx}-aur.tar.zst"><img src="https://img.shields.io/badge/ArchPackage-x64-1793D1.svg?logo=archlinux"></a><br>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-arm64${sfx}.deb"><img src="https://img.shields.io/badge/DebPackage-arm64-FF9966.svg?logo=debian"></a>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-arm64${sfx}.rpm"><img src="https://img.shields.io/badge/RpmPackage-arm64-F1B42F.svg?logo=redhat"></a>
+                            <a href="https://github.com/${owner}/${repo}/releases/download/${tag}/linux-arm64${sfx}-aur.tar.zst"><img src="https://img.shields.io/badge/ArchPackage-arm64-1793D1.svg?logo=archlinux"></a><br>
                             <a href="https://aur.archlinux.org/packages/prizrak-box-bin"><img src="https://img.shields.io/aur/version/prizrak-box-bin?logo=archlinux"></a>
                         </td>
                     </tr>
@@ -1416,10 +1761,11 @@ jobs:
   # stable.json for the in-app updater, read through jsDelivr from the
   # update-feed branch. Only a stable release (vX.Y.Z, not a pre-release or a
   # draft) changes it, so rc / beta builds are never offered, nor a Rust-core
-  # build (its version always has a pre-release suffix, setup's "Core" step).
+  # build (its version always has a pre-release suffix, setup's "Core" step;
+  # this job is skipped for it besides).
   update_feed:
     needs: [setup, release]
-    if: ${{ always() && !cancelled() && needs.release.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.release.result == 'success' && needs.setup.outputs.core != 'rust' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
