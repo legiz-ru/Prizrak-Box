@@ -747,10 +747,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # rust_min: the macOS a core=rust build runs on (px-rs, the shell
+          # and the Rust px-service are all built for it); core=go stays on
+          # 11.0 as before
           - arch: amd64
             target: x86_64-apple-darwin
+            rust_min: '10.15'
           - arch: arm64
             target: aarch64-apple-darwin
+            rust_min: '11.0'
     runs-on: macos-latest
     env:
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
@@ -758,7 +763,7 @@ jobs:
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APP_SPECIFIC_PASSWORD: ${{ secrets.APP_SPECIFIC_PASSWORD }}
       TEAM_ID: ${{ secrets.TEAM_ID }}
-      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      MACOSX_DEPLOYMENT_TARGET: ${{ needs.setup.outputs.core == 'rust' && matrix.rust_min || '11.0' }}
       # core=rust: the files carry -rust (DESIGN 15.6)
       SFX: ${{ needs.setup.outputs.core == 'rust' && '-rust' || '' }}
     steps:
@@ -778,6 +783,7 @@ jobs:
           test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
           test -f src-rs-service/Cargo.toml || { echo "::error::pxd_ref has no src-rs-service: the Rust-core build ships the Rust px-service (the Go one needs macOS 11), give a branch that has both (rust-backend-svc or later)"; exit 1; }
           test -f src-rs-backend/rs-kit/Cargo.toml || { echo "::error::pxd_ref's px-rs still needs pxkit (no src-rs-backend/rs-kit): give a branch where px-rs takes prizrak-converters (rust-backend 9ce75d0, rust-backend-svc 58721d8 or later)"; exit 1; }
+          grep -q PX_SERVICE_BIN src-rs/packaging/macos/build-app.sh || { echo "::error::pxd_ref's build-app.sh keeps LSMinimumSystemVersion 11.0.0 on Intel (no PX_SERVICE_BIN, no per-architecture minimum): give rust-backend-svc 88813f1 or later"; exit 1; }
       # core=rust: the Rust core px-rs builds from its core/ (path
       # dependencies), after pxd-src, whose checkout would clean it away.
       # With its .git: the core's version is the time of its last commit.
@@ -901,8 +907,6 @@ jobs:
       # stable toolchain (src-rs-service has no rust-toolchain.toml).
       - name: Build px-service (Rust service, core=rust)
         if: needs.setup.outputs.core == 'rust'
-        env:
-          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target == 'x86_64-apple-darwin' && '10.15' || '11.0' }}
         run: |
           set -euo pipefail
           cd src-rs-service
@@ -937,7 +941,50 @@ jobs:
       - name: Assemble .app
         env:
           PX_BIN: ${{ needs.setup.outputs.core == 'rust' && format('{0}/src-rs-backend/target/{1}/px/px', github.workspace, matrix.target) || '' }}
+          PX_SERVICE_BIN: ${{ needs.setup.outputs.core == 'rust' && format('{0}/src-rs-service/target/{1}/release/px-service', github.workspace, matrix.target) || '' }}
         run: src-rs/packaging/macos/build-app.sh "src-rs/target/${{ matrix.target }}/release/prizrak-box" "$VERSION"
+      # core=rust: no Mach-O in the .app may ask for a newer macOS than the
+      # row's (10.15 on Intel, 11.0 on Apple silicon), Info.plist must say the
+      # same, and the Skia prebuilt the shell linked must be no newer either
+      # (rust-skia's binaries are built for 10.14 today).
+      - name: Check the macOS minimum (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        env:
+          ARCH: ${{ matrix.target == 'x86_64-apple-darwin' && 'x86_64' || 'arm64' }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          want="$MACOSX_DEPLOYMENT_TARGET"
+          # LC_BUILD_VERSION minos, or LC_VERSION_MIN_MACOSX (older objects)
+          minos() {
+            otool -arch "$ARCH" -l "$1" 2>/dev/null | awk '/LC_BUILD_VERSION/{b=1} b&&$1=="minos"{print $2; exit} /LC_VERSION_MIN_MACOSX/{v=1} v&&$1=="version"{print $2; exit}'
+          }
+          newer() { [ "$(printf '%s\n' "$1" "$want" | sort -V | tail -n1)" != "$want" ]; }
+          bad=0; n=0
+          while IFS= read -r -d '' f; do
+            file -b "$f" | grep -q 'Mach-O' || continue
+            n=$((n+1))
+            m=$(minos "$f")
+            echo "$f: minos ${m:-none} ($(lipo -archs "$f" 2>/dev/null))"
+            if [ -z "$m" ] || newer "$m"; then echo "::error::$f asks for macOS ${m:-?} on $ARCH, newer than $want"; bad=1; fi
+          done < <(find Prizrak-Box.app -type f -print0)
+          [ "$n" -ge 3 ] || { echo "::error::$n Mach-O files in Prizrak-Box.app, expected Prizrak-Box, px and px-service"; bad=1; }
+          plist=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Prizrak-Box.app/Contents/Info.plist)
+          echo "Info.plist LSMinimumSystemVersion $plist"
+          [ "$plist" = "$want.0" ] || { echo "::error::Info.plist LSMinimumSystemVersion is $plist, not $want.0"; bad=1; }
+          # the archives' objects: every one carries a minos (vtool takes no .a)
+          skia=$(find "src-rs/target/$TARGET/release/build/" -type d -path '*/skia-bindings-*/out/skia' | head -n1)
+          [ -n "$skia" ] || { echo "::error::no skia-bindings out/skia under src-rs/target/$TARGET/release/build"; exit 1; }
+          for a in "$skia/libskia.a" "$skia/libskia-bindings.a"; do
+            objs=$(otool -l "$a" | grep -c '^.*\.a(.*):$' || true)
+            list=$(otool -l "$a" | awk '$1=="cmd"&&($2=="LC_BUILD_VERSION"||$2=="LC_VERSION_MIN_MACOSX"){c=$2} c=="LC_BUILD_VERSION"&&$1=="minos"{print $2;c=""} c=="LC_VERSION_MIN_MACOSX"&&$1=="version"{print $2;c=""}')
+            got=$(printf '%s\n' "$list" | grep -c . || true)
+            sk=$(printf '%s\n' "$list" | sort -V | tail -n1)
+            echo "$a: $got of $objs objects carry a minos, the newest ${sk:-none}"
+            if [ -z "$sk" ] || [ "$got" -ne "$objs" ] || newer "$sk"; then echo "::error::$a: the Skia prebuilt asks for macOS ${sk:-?} (minos on $got of $objs objects), newer than $want or unknown"; bad=1; fi
+          done
+          exit $bad
       - name: Sign (if certificate secrets are present)
         run: |
           set -euo pipefail
