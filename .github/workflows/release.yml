@@ -758,6 +758,7 @@ jobs:
         shell: bash
         run: |
           test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
+          test -f src-rs-service/Cargo.toml || { echo "::error::pxd_ref has no src-rs-service: the Rust-core build ships the Rust px-service (the Go one needs macOS 11), give a branch that has both (rust-backend-svc or later)"; exit 1; }
       # core=rust: the Rust core px-rs builds from its core/ (path
       # dependencies), after pxd-src, whose checkout would clean it away.
       # With its .git: the core's version is the time of its last commit.
@@ -809,6 +810,7 @@ jobs:
           workspaces: |
             src-rs -> target
             src-rs-backend -> target
+            src-rs-service -> target
           key: '${{ matrix.target }}-rust'
           cache-bin: 'false'
       - name: Set Version
@@ -845,9 +847,10 @@ jobs:
           CORE=$(sed -n 's#^replace github.com/metacubex/mihomo => github.com/legiz-ru/Prizrak-Core \(v[^ ]*\)$#\1#p' src-go/go.mod); test -n "$CORE"
           (cd src-go && CGO_ENABLED=0 go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=${{ env.VERSION }} -X github.com/metacubex/mihomo/constant.Version=$CORE" -o px .)
           (cd src-service && CGO_ENABLED=0 go build -ldflags="-s -w" -o px-service .)
-      # core=rust: pxkit (the converters, Go, same module pin as the Go px),
-      # the built-in templates px-rs embeds, and px-service (Go).
-      - name: Build pxkit + px-service (core=rust)
+      # core=rust: pxkit (the converters, Go, same module pin as the Go px)
+      # and the built-in templates px-rs embeds. The service is the Rust one
+      # (next step).
+      - name: Build pxkit (core=rust)
         if: needs.setup.outputs.core == 'rust'
         env: { GOARCH: '${{ matrix.arch }}', CGO_ENABLED: '0' }
         run: |
@@ -856,7 +859,26 @@ jobs:
             go build -trimpath -ldflags="-s -w" -o ../dist/pxkit github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit)
           src-go/kit_core_check.sh
           (cd src-go && go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin)
-          (cd src-service && go build -ldflags="-s -w" -o px-service .)
+      # core=rust: px-service is src-rs-service, the Rust rewrite of
+      # src-service (same file name, flags, socket, protocol and LaunchDaemon),
+      # put where build-app.sh takes it from. The Go one cannot ship on Intel:
+      # Go 1.23+ needs macOS 11, the Rust build runs on 10.15. Built with the
+      # stable toolchain (src-rs-service has no rust-toolchain.toml).
+      - name: Build px-service (Rust service, core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target == 'x86_64-apple-darwin' && '10.15' || '11.0' }}
+        run: |
+          set -euo pipefail
+          cd src-rs-service
+          cargo build --release --locked --target ${{ matrix.target }} --bin px-service
+          bin="target/${{ matrix.target }}/release/px-service"
+          file "$bin"
+          # the macOS it asks for: LC_BUILD_VERSION minos, or LC_VERSION_MIN_MACOSX
+          minos=$(otool -l "$bin" | awk '/LC_BUILD_VERSION/{b=1} b&&$1=="minos"{print $2; exit} /LC_VERSION_MIN_MACOSX/{v=1} v&&$1=="version"{print $2; exit}')
+          echo "px-service: minos $minos (MACOSX_DEPLOYMENT_TARGET $MACOSX_DEPLOYMENT_TARGET)"
+          [ -n "$minos" ] && [ "$(printf '%s\n' "$minos" "$MACOSX_DEPLOYMENT_TARGET" | sort -V | tail -n1)" = "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "::error::px-service asks for macOS $minos, newer than $MACOSX_DEPLOYMENT_TARGET"; exit 1; }
+          cp "$bin" ../src-service/px-service
       - name: Build px (Rust backend, core=rust)
         if: needs.setup.outputs.core == 'rust'
         env:
@@ -981,6 +1003,7 @@ jobs:
         shell: bash
         run: |
           test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
+          test -f src-rs-service/Cargo.toml || { echo "::error::pxd_ref has no src-rs-service: the Rust-core build ships the Rust px-service (the Go one needs macOS 11), give a branch that has both (rust-backend-svc or later)"; exit 1; }
       # core=rust: the Rust core px-rs builds from its core/ (path
       # dependencies), after pxd-src, whose checkout would clean it away.
       # With its .git: the core's version is the time of its last commit.
@@ -1035,6 +1058,7 @@ jobs:
             src-rs -> target
             src-setup -> target
             src-rs-backend -> target
+            src-rs-service -> target
           key: '${{ matrix.target }}-rust'
           cache-bin: 'false'
       - name: Set Version
@@ -1093,9 +1117,10 @@ jobs:
           $core = $m.Matches[0].Groups[1].Value
           cd src-go;       $env:CGO_ENABLED='0'; go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=$env:VERSION -X github.com/metacubex/mihomo/constant.Version=$core" -o px.exe .; cd ..
           cd src-service;  $env:CGO_ENABLED='0'; go build -ldflags="-s -w" -o px-service.exe .;   cd ..
-      # core=rust: pxkit (the converters, Go, same module pin as the Go px), the
-      # built-in templates px-rs embeds, and px-service (Go).
-      - name: Build pxkit + px-service (core=rust)
+      # core=rust: pxkit (the converters, Go, same module pin as the Go px) and
+      # the built-in templates px-rs embeds. The service is the Rust one (next
+      # step).
+      - name: Build pxkit (core=rust)
         if: needs.setup.outputs.core == 'rust'
         shell: pwsh
         env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1, CGO_ENABLED: '0' }
@@ -1109,9 +1134,25 @@ jobs:
           go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin
           if ($LASTEXITCODE) { throw 'templates' }
           cd ..
-          go run build/winres.go -ico build/appicon.ico -arch $env:GOARCH -desc "Prizrak-Box Service" -file px-service.exe -version $env:VERSION.TrimStart('v') -out "src-service/rsrc_windows_$env:GOARCH.syso"
-          cd src-service; go build -ldflags="-s -w" -o px-service.exe .; cd ..
-          if ($LASTEXITCODE) { throw 'go build px-service' }
+      # core=rust: px-service.exe is src-rs-service, the Rust rewrite of
+      # src-service (same file name, flags, pipe, protocol, SCM service and
+      # recovery). Its build.rs puts the icon and a VERSIONINFO of the app's
+      # version (package.json, synced above) into it with the SDK's rc.exe, as
+      # winres.go did for the Go one: the MSI replaces the file by its version.
+      # The C runtime is linked in (src-rs-service/.cargo/config.toml), so the
+      # MSI's -install works on a Windows without the VC++ runtime.
+      - name: Build px-service.exe (Rust service, core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: pwsh
+        run: |
+          cd src-rs-service
+          cargo build --release --locked --target ${{ matrix.target }} --bin px-service
+          if ($LASTEXITCODE) { throw 'cargo build px-service' }
+          $exe = "target/${{ matrix.target }}/release/px-service.exe"
+          $v = (Get-Item $exe).VersionInfo
+          "px-service.exe: FileVersion $($v.FileVersion), ProductVersion $($v.ProductVersion)"
+          if (-not $v.FileVersion) { throw 'px-service.exe has no VERSIONINFO: the MSI could not replace it on an upgrade' }
+          Copy-Item $exe ../src-service/px-service.exe
       # The signed Wintun the core would download itself, fetched with its own
       # script (SHA-256 checked) so the build is reproducible; px-rs's px.exe
       # embeds it and it also goes next to px.exe, so the core extracts nothing
@@ -1313,6 +1354,7 @@ jobs:
         shell: bash
         run: |
           test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
+          test -f src-rs-service/Cargo.toml || { echo "::error::pxd_ref has no src-rs-service: the Rust-core build ships the Rust px-service (the Go one needs macOS 11), give a branch that has both (rust-backend-svc or later)"; exit 1; }
       # core=rust: the Rust core px-rs builds from its core/ (path
       # dependencies), after pxd-src, whose checkout would clean it away.
       # With its .git: the core's version is the time of its last commit.
@@ -1360,6 +1402,7 @@ jobs:
           workspaces: |
             src-rs -> target
             src-rs-backend -> target
+            src-rs-service -> target
           key: 'linux-${{ matrix.arch }}-el8-rust'
           cache-bin: 'false'
       - name: Set Version
@@ -1395,9 +1438,10 @@ jobs:
           CORE=$(sed -n 's#^replace github.com/metacubex/mihomo => github.com/legiz-ru/Prizrak-Core \(v[^ ]*\)$#\1#p' src-go/go.mod); test -n "$CORE"
           (cd src-go && CGO_ENABLED=0 go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=${{ env.VERSION }} -X github.com/metacubex/mihomo/constant.Version=$CORE" -o px .)
           (cd src-service && CGO_ENABLED=0 go build -ldflags="-s -w" -o px-service .)
-      # core=rust: pxkit (the converters, Go, same module pin as the Go px), the
-      # built-in templates px-rs embeds, and px-service (Go).
-      - name: Build pxkit + px-service (core=rust)
+      # core=rust: pxkit (the converters, Go, same module pin as the Go px) and
+      # the built-in templates px-rs embeds. The service is the Rust one (next
+      # step).
+      - name: Build pxkit (core=rust)
         if: needs.setup.outputs.core == 'rust'
         env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1, CGO_ENABLED: '0' }
         run: |
@@ -1406,7 +1450,19 @@ jobs:
             go build -trimpath -ldflags="-s -w" -o ../dist/pxkit github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit)
           src-go/kit_core_check.sh
           (cd src-go && go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin)
-          (cd src-service && go build -ldflags="-s -w" -o px-service .)
+      # core=rust: px-service is src-rs-service, the Rust rewrite of
+      # src-service (same file name, flags, socket, protocol and systemd unit),
+      # put where nfpm.yaml takes it from; postinstall's -install and the
+      # polkit rule are unchanged. Linked here on EL8 (glibc 2.28, checked
+      # below).
+      - name: Build px-service (Rust service, core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        run: |
+          set -euo pipefail
+          cd src-rs-service
+          cargo build --release --locked --bin px-service
+          cp target/release/px-service ../src-service/px-service
+          ../src-service/px-service -version
       - name: Build px (Rust backend, core=rust)
         if: needs.setup.outputs.core == 'rust'
         env:
@@ -1440,6 +1496,7 @@ jobs:
           if [ "$CORE" = rust ]; then
             check GLIBC GLIBC_2.28 src-rs-backend/target/px/px
             check GLIBCXX GLIBCXX_3.4.25 src-rs-backend/target/px/px
+            check GLIBC GLIBC_2.28 src-service/px-service
           fi
       - name: Package deb + rpm + Arch (nfpm)
         run: |
