@@ -4,10 +4,13 @@ name: Release App
 #   desktop (Windows / macOS / Linux) — legiz-ru/pxd-src; px pulls the private
 #     Go module legiz-ru/prizrak-go-kit; with core=rust px is the Rust backend
 #     (src-rs-backend over legiz-ru/prizrak-core-rs, checked out into its core/)
-#     and pxkit, the Go converters' sidecar, is built from the same module;
+#     that runs go-kit's converters itself, from the crate prizrak-converters
+#     of legiz-ru/prizrak-rs-kit (copied into its rs-kit/): no pxkit sidecar;
+#     Go there only refreshes the built-in templates px-rs embeds;
 #   Android — legiz-ru/pxa-src with prizrak-go-kit as its go-kit/ submodule;
 #     with core=rust also legiz-ru/prizrak-rs-kit, the Rust core
-#     legiz-ru/prizrak-core-rs in its core/ (the converters stay Go).
+#     legiz-ru/prizrak-core-rs in its core/, the converters ported to Rust in
+#     the same libprizrak_kit.so (no gomobile, no libgojni.so).
 # A core=rust desktop build names its files with -rust (windows-amd64-rust.msi,
 # macos-arm64-rust.zip, linux-amd64-rust.deb ...): no Go build's updater takes
 # one and no Rust build's takes a Go file; it never goes to the AUR or the
@@ -374,7 +377,9 @@ jobs:
       # Makefile rewrites one line of the runtime's os_linux32.go, written so
       # only in 1.26.3 and 1.26.4 (and stops when it is not there). 1.26.0-1.26.2
       # try futex_time64 first, which kills the app on those devices.
+      # core=rust builds no Go: the converters are the kit's (prizrak-converters).
       - uses: actions/setup-go@v6
+        if: needs.setup.outputs.core != 'rust'
         with:
           go-version: '1.26.3'
           cache: false
@@ -390,6 +395,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: gomobile, at go-kit's x/mobile
+        if: needs.setup.outputs.core != 'rust'
         working-directory: go-kit
         run: |
           go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
@@ -461,19 +467,24 @@ jobs:
           cache-bin: 'false'
 
       # libprizrak_kit.so for each ABI and the AAR Gradle reads
-      # (ru.legiz.prizrakbox:rskit:1 in the kit's build/maven). No variables
-      # on the command line: the Makefile takes the NDK's Linux tools on Linux
-      # by itself, and Gradle, which runs the same make when it finds the AAR
-      # older than the kit or its core, passes none either. Every ABI the
-      # release has an APK for needs the kit, or that APK cannot start.
+      # (ru.legiz.prizrakbox:rskit:1 in the kit's build/maven), with go-kit's
+      # converters' class (CONVERTERS=1: ru.legiz.prizrakbox.gokit.prizrakkit.
+      # Prizrakkit over prizrak-converters), as pxa-src's prizrak.converters=rust
+      # asks for: Gradle takes an AAR without that class for out of date and
+      # makes it again. No other variables: the Makefile takes the NDK's Linux
+      # tools on Linux by itself. Every ABI the release has an APK for needs
+      # the kit, or that APK cannot start.
       - name: Rust core kit (core=rust)
         if: needs.setup.outputs.core == 'rust'
         working-directory: prizrak-rs-kit
         run: |
           set -euo pipefail
-          make android aar
+          make android aar CONVERTERS=1
           aar=build/maven/ru/legiz/prizrakbox/rskit/1/rskit-1.aar
-          [ -s "$aar" ] || { echo "::error::make android aar left no $aar"; exit 1; }
+          [ -s "$aar" ] || { echo "::error::make android aar CONVERTERS=1 left no $aar"; exit 1; }
+          unzip -p "$aar" classes.jar > "$RUNNER_TEMP/rskit-classes.jar"
+          unzip -Z1 "$RUNNER_TEMP/rskit-classes.jar" | grep -qx 'ru/legiz/prizrakbox/gokit/prizrakkit/Prizrakkit.class' || {
+            echo "::error::$aar has no converters' class (Prizrakkit): a prizrak-rs-kit without CONVERTERS=1, as at this rs_kit_ref"; exit 1; }
           libs=$(unzip -Z1 "$aar" | grep '\.so$' || true)
           echo "$libs"
           missing=""
@@ -504,7 +515,8 @@ jobs:
 
       # The app's version is the release's (versionName and versionCode come
       # from it); the core is Go (gomobile's full kit) or Rust (the kit built
-      # above, the converters still Go from go-kit).
+      # above, go-kit's converters in Rust in it: prizrak.converters=rust, no
+      # prizrakkit AAR, no libgojni.so).
       - name: Build APKs
         env:
           VERSION: ${{ needs.setup.outputs.version }}
@@ -512,7 +524,7 @@ jobs:
         run: |
           set -euo pipefail
           props=(-Pprizrak.version="${VERSION#v}" -Pprizrak.core="$CORE")
-          if [ "$CORE" = rust ]; then props+=(-Pprizrak.rsKit="$GITHUB_WORKSPACE/prizrak-rs-kit"); fi
+          if [ "$CORE" = rust ]; then props+=(-Pprizrak.rsKit="$GITHUB_WORKSPACE/prizrak-rs-kit" -Pprizrak.converters=rust); fi
           ./gradlew --no-daemon "${props[@]}" app:assembleMetaRelease
 
       - name: Rename APKs
@@ -526,8 +538,10 @@ jobs:
           [ -s prizrak-box-android-universal.apk ] || { echo "No universal APK"; exit 1; }
 
       # Gradle ignores a -P it does not know: a pxa-src without prizrak.core
-      # would build Go APKs for a run named "(Rust core)". Every ABI in every
-      # APK must carry the Rust core (libgojni.so stays: the converters are Go).
+      # would build Go APKs for a run named "(Rust core)", and one without
+      # prizrak.converters gomobile's converters beside the Rust core. Every
+      # ABI in every APK must carry the Rust core and no libgojni.so (the
+      # converters are the kit's).
       - name: Check the Rust core in the APKs (core=rust)
         if: needs.setup.outputs.core == 'rust'
         run: |
@@ -542,7 +556,11 @@ jobs:
                 exit 1
               }
             done
-            echo "$apk: Rust core for $(paste -sd ' ' - <<< "$abis")"
+            if grep -E '^lib/[^/]+/libgojni\.so$' <<< "$files"; then
+              echo "::error::$apk carries libgojni.so: Go converters beside the Rust core (a pxa-src without prizrak.converters, as at this pxa_ref, takes gomobile's)"
+              exit 1
+            fi
+            echo "$apk: Rust core for $(paste -sd ' ' - <<< "$abis"), no libgojni.so"
           done
 
       - name: Upload Artifacts
@@ -759,6 +777,7 @@ jobs:
         run: |
           test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
           test -f src-rs-service/Cargo.toml || { echo "::error::pxd_ref has no src-rs-service: the Rust-core build ships the Rust px-service (the Go one needs macOS 11), give a branch that has both (rust-backend-svc or later)"; exit 1; }
+          test -f src-rs-backend/rs-kit/Cargo.toml || { echo "::error::pxd_ref's px-rs still needs pxkit (no src-rs-backend/rs-kit): give a branch where px-rs takes prizrak-converters (rust-backend 9ce75d0, rust-backend-svc 58721d8 or later)"; exit 1; }
       # core=rust: the Rust core px-rs builds from its core/ (path
       # dependencies), after pxd-src, whose checkout would clean it away.
       # With its .git: the core's version is the time of its last commit.
@@ -773,6 +792,27 @@ jobs:
           token: ${{ secrets.PRIVATE_SRC_TOKEN }}
           path: src-rs-backend/core
           persist-credentials: false
+      # core=rust: px-rs takes go-kit's converters from prizrak-rs-kit's crate
+      # prizrak-converters at src-rs-backend/rs-kit/prizrak-converters (path
+      # dependency, gitignored there; its core crates are px's own core/), at
+      # the rs_kit_ref the Android job builds. A copy, not a symlink (Windows).
+      - name: Checkout prizrak-rs-kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-rs-kit
+          ref: ${{ needs.setup.outputs.rs_kit_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: prizrak-rs-kit
+          persist-credentials: false
+      - name: prizrak-converters into src-rs-backend/rs-kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f prizrak-rs-kit/prizrak-converters/Cargo.toml || { echo "::error::rs_kit_ref has no prizrak-converters"; exit 1; }
+          rm -rf src-rs-backend/rs-kit/prizrak-converters
+          cp -R prizrak-rs-kit/prizrak-converters src-rs-backend/rs-kit/prizrak-converters
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - uses: actions/setup-go@v6
@@ -847,17 +887,12 @@ jobs:
           CORE=$(sed -n 's#^replace github.com/metacubex/mihomo => github.com/legiz-ru/Prizrak-Core \(v[^ ]*\)$#\1#p' src-go/go.mod); test -n "$CORE"
           (cd src-go && CGO_ENABLED=0 go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=${{ env.VERSION }} -X github.com/metacubex/mihomo/constant.Version=$CORE" -o px .)
           (cd src-service && CGO_ENABLED=0 go build -ldflags="-s -w" -o px-service .)
-      # core=rust: pxkit (the converters, Go, same module pin as the Go px)
-      # and the built-in templates px-rs embeds. The service is the Rust one
-      # (next step).
-      - name: Build pxkit (core=rust)
+      # core=rust: the built-in templates px-rs embeds
+      # (src-go/internal/tmpl/builtin), refreshed as the Go px's are. No pxkit:
+      # px-rs runs the converters itself. The service is the Rust one (next step).
+      - name: Built-in templates (core=rust)
         if: needs.setup.outputs.core == 'rust'
-        env: { GOARCH: '${{ matrix.arch }}', CGO_ENABLED: '0' }
         run: |
-          mkdir -p dist
-          (cd src-go && go mod download github.com/legiz-ru/prizrak-go-kit && \
-            go build -trimpath -ldflags="-s -w" -o ../dist/pxkit github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit)
-          src-go/kit_core_check.sh
           (cd src-go && go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin)
       # core=rust: px-service is src-rs-service, the Rust rewrite of
       # src-service (same file name, flags, socket, protocol and LaunchDaemon),
@@ -902,7 +937,6 @@ jobs:
       - name: Assemble .app
         env:
           PX_BIN: ${{ needs.setup.outputs.core == 'rust' && format('{0}/src-rs-backend/target/{1}/px/px', github.workspace, matrix.target) || '' }}
-          PXKIT_BIN: ${{ needs.setup.outputs.core == 'rust' && format('{0}/dist/pxkit', github.workspace) || '' }}
         run: src-rs/packaging/macos/build-app.sh "src-rs/target/${{ matrix.target }}/release/prizrak-box" "$VERSION"
       - name: Sign (if certificate secrets are present)
         run: |
@@ -927,13 +961,11 @@ jobs:
           APP="Prizrak-Box.app"
           ENT="$RUNNER_TEMP/entitlements.mac.plist"
           tr -d '\r' < build/entitlements.mac.plist > "$ENT"
-          # pxkit (core=rust) is signed with the same entitlements: LuaJIT in
-          # the Rust core needs allow-jit and allow-unsigned-executable-memory
-          # under the hardened runtime (build/entitlements.mac.plist has them).
-          bins=("$APP/Contents/MacOS/px" "$APP/Contents/MacOS/px-service")
-          if [ -f "$APP/Contents/MacOS/pxkit" ]; then bins+=("$APP/Contents/MacOS/pxkit"); fi
+          # px-rs (core=rust) takes the same entitlements: LuaJIT in the Rust
+          # core needs allow-jit and allow-unsigned-executable-memory under the
+          # hardened runtime (build/entitlements.mac.plist has them).
           codesign --force --options runtime --timestamp \
-            --entitlements "$ENT" --sign "$IDENTITY" "${bins[@]}"
+            --entitlements "$ENT" --sign "$IDENTITY" "$APP/Contents/MacOS/px" "$APP/Contents/MacOS/px-service"
           codesign --force --deep --options runtime --timestamp \
             --entitlements "$ENT" --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
@@ -1004,6 +1036,7 @@ jobs:
         run: |
           test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
           test -f src-rs-service/Cargo.toml || { echo "::error::pxd_ref has no src-rs-service: the Rust-core build ships the Rust px-service (the Go one needs macOS 11), give a branch that has both (rust-backend-svc or later)"; exit 1; }
+          test -f src-rs-backend/rs-kit/Cargo.toml || { echo "::error::pxd_ref's px-rs still needs pxkit (no src-rs-backend/rs-kit): give a branch where px-rs takes prizrak-converters (rust-backend 9ce75d0, rust-backend-svc 58721d8 or later)"; exit 1; }
       # core=rust: the Rust core px-rs builds from its core/ (path
       # dependencies), after pxd-src, whose checkout would clean it away.
       # With its .git: the core's version is the time of its last commit.
@@ -1016,6 +1049,27 @@ jobs:
           token: ${{ secrets.PRIVATE_SRC_TOKEN }}
           path: src-rs-backend/core
           persist-credentials: false
+      # core=rust: px-rs takes go-kit's converters from prizrak-rs-kit's crate
+      # prizrak-converters at src-rs-backend/rs-kit/prizrak-converters (path
+      # dependency, gitignored there; its core crates are px's own core/), at
+      # the rs_kit_ref the Android job builds. A copy, not a symlink (Windows).
+      - name: Checkout prizrak-rs-kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-rs-kit
+          ref: ${{ needs.setup.outputs.rs_kit_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: prizrak-rs-kit
+          persist-credentials: false
+      - name: prizrak-converters into src-rs-backend/rs-kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f prizrak-rs-kit/prizrak-converters/Cargo.toml || { echo "::error::rs_kit_ref has no prizrak-converters"; exit 1; }
+          rm -rf src-rs-backend/rs-kit/prizrak-converters
+          cp -R prizrak-rs-kit/prizrak-converters src-rs-backend/rs-kit/prizrak-converters
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - uses: actions/setup-go@v6
@@ -1117,20 +1171,15 @@ jobs:
           $core = $m.Matches[0].Groups[1].Value
           cd src-go;       $env:CGO_ENABLED='0'; go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=$env:VERSION -X github.com/metacubex/mihomo/constant.Version=$core" -o px.exe .; cd ..
           cd src-service;  $env:CGO_ENABLED='0'; go build -ldflags="-s -w" -o px-service.exe .;   cd ..
-      # core=rust: pxkit (the converters, Go, same module pin as the Go px) and
-      # the built-in templates px-rs embeds. The service is the Rust one (next
-      # step).
-      - name: Build pxkit (core=rust)
+      # core=rust: the built-in templates px-rs embeds
+      # (src-go/internal/tmpl/builtin), refreshed as the Go px's are. No
+      # pxkit.exe: px-rs runs the converters itself. The service is the Rust
+      # one (next step).
+      - name: Built-in templates (core=rust)
         if: needs.setup.outputs.core == 'rust'
         shell: pwsh
-        env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1, CGO_ENABLED: '0' }
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
           cd src-go
-          go mod download github.com/legiz-ru/prizrak-go-kit
-          if ($LASTEXITCODE) { throw 'go mod download' }
-          go build -trimpath -ldflags="-s -w" -o ../dist/pxkit.exe github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit
-          if ($LASTEXITCODE) { throw 'go build pxkit' }
           go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin
           if ($LASTEXITCODE) { throw 'templates' }
           cd ..
@@ -1207,7 +1256,6 @@ jobs:
           Copy-Item "src-rs/target/${{ matrix.target }}/release/prizrak-box.exe" "$dir/Prizrak-Box.exe"
           if ($env:CORE -eq 'rust') {
             Copy-Item "src-rs-backend/target/${{ matrix.target }}/px/px.exe" "$dir/resources/px.exe"
-            Copy-Item dist/pxkit.exe                "$dir/resources/pxkit.exe"
             Copy-Item dist/wintun/wintun.dll        "$dir/resources/wintun.dll"
           } else {
             Copy-Item src-go/px.exe                 "$dir/resources/px.exe"
@@ -1355,6 +1403,7 @@ jobs:
         run: |
           test -f src-rs-backend/Cargo.toml || { echo "::error::pxd_ref has no src-rs-backend: give the branch or commit of the Rust backend as pxd_ref"; exit 1; }
           test -f src-rs-service/Cargo.toml || { echo "::error::pxd_ref has no src-rs-service: the Rust-core build ships the Rust px-service (the Go one needs macOS 11), give a branch that has both (rust-backend-svc or later)"; exit 1; }
+          test -f src-rs-backend/rs-kit/Cargo.toml || { echo "::error::pxd_ref's px-rs still needs pxkit (no src-rs-backend/rs-kit): give a branch where px-rs takes prizrak-converters (rust-backend 9ce75d0, rust-backend-svc 58721d8 or later)"; exit 1; }
       # core=rust: the Rust core px-rs builds from its core/ (path
       # dependencies), after pxd-src, whose checkout would clean it away.
       # With its .git: the core's version is the time of its last commit.
@@ -1367,6 +1416,27 @@ jobs:
           token: ${{ secrets.PRIVATE_SRC_TOKEN }}
           path: src-rs-backend/core
           persist-credentials: false
+      # core=rust: px-rs takes go-kit's converters from prizrak-rs-kit's crate
+      # prizrak-converters at src-rs-backend/rs-kit/prizrak-converters (path
+      # dependency, gitignored there; its core crates are px's own core/), at
+      # the rs_kit_ref the Android job builds. A copy, not a symlink (Windows).
+      - name: Checkout prizrak-rs-kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        uses: actions/checkout@v4
+        with:
+          repository: legiz-ru/prizrak-rs-kit
+          ref: ${{ needs.setup.outputs.rs_kit_sha }}
+          token: ${{ secrets.PRIVATE_SRC_TOKEN }}
+          path: prizrak-rs-kit
+          persist-credentials: false
+      - name: prizrak-converters into src-rs-backend/rs-kit (core=rust)
+        if: needs.setup.outputs.core == 'rust'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f prizrak-rs-kit/prizrak-converters/Cargo.toml || { echo "::error::rs_kit_ref has no prizrak-converters"; exit 1; }
+          rm -rf src-rs-backend/rs-kit/prizrak-converters
+          cp -R prizrak-rs-kit/prizrak-converters src-rs-backend/rs-kit/prizrak-converters
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - uses: actions/setup-go@v6
@@ -1438,17 +1508,12 @@ jobs:
           CORE=$(sed -n 's#^replace github.com/metacubex/mihomo => github.com/legiz-ru/Prizrak-Core \(v[^ ]*\)$#\1#p' src-go/go.mod); test -n "$CORE"
           (cd src-go && CGO_ENABLED=0 go build -tags=with_gvisor -trimpath -ldflags="-s -w -X github.com/legiz-ru/prizrak-box/api.Version=${{ env.VERSION }} -X github.com/metacubex/mihomo/constant.Version=$CORE" -o px .)
           (cd src-service && CGO_ENABLED=0 go build -ldflags="-s -w" -o px-service .)
-      # core=rust: pxkit (the converters, Go, same module pin as the Go px) and
-      # the built-in templates px-rs embeds. The service is the Rust one (next
-      # step).
-      - name: Build pxkit (core=rust)
+      # core=rust: the built-in templates px-rs embeds
+      # (src-go/internal/tmpl/builtin), refreshed as the Go px's are. No pxkit:
+      # px-rs runs the converters itself. The service is the Rust one (next step).
+      - name: Built-in templates (core=rust)
         if: needs.setup.outputs.core == 'rust'
-        env: { GOARCH: '${{ matrix.arch }}', GOAMD64: v1, CGO_ENABLED: '0' }
         run: |
-          mkdir -p dist
-          (cd src-go && go mod download github.com/legiz-ru/prizrak-go-kit && \
-            go build -trimpath -ldflags="-s -w" -o ../dist/pxkit github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/pxkit)
-          src-go/kit_core_check.sh
           (cd src-go && go run github.com/legiz-ru/prizrak-go-kit/prizrakkit/cmd/templates internal/tmpl/builtin)
       # core=rust: px-service is src-rs-service, the Rust rewrite of
       # src-service (same file name, flags, socket, protocol and systemd unit),
@@ -1510,11 +1575,6 @@ jobs:
           export PX_BIN=src-go/px
           if [ "$CORE" = rust ]; then
             export PX_BIN=src-rs-backend/target/px/px
-            export PXKIT_BIN=dist/pxkit
-            # the sidecar's entry replaces the marker line of nfpm.yaml
-            CFG=nfpm-rust.yaml
-            awk '{ if ($0 == "  # PXKIT_ENTRY") { print "  - src: ${PXKIT_BIN}"; print "    expand: true"; print "    dst: /usr/lib/prizrak-box/pxkit"; print "    file_info: { mode: 0755 }" } else print }' src-rs/packaging/linux/nfpm.yaml > "$CFG"
-            grep -qF 'src: ${PXKIT_BIN}' "$CFG" || { echo "::error::no PXKIT_ENTRY marker in nfpm.yaml"; exit 1; }
           fi
           # deb / rpm: a pre-release as 2.0.0~rc02, which both sort below 2.0.0
           # (2.0.0-rc02 sorts above it, and the stable release then looks like
