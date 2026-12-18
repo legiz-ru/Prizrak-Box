@@ -903,13 +903,19 @@ jobs:
       # core=rust: px-service is src-rs-service, the Rust rewrite of
       # src-service (same file name, flags, socket, protocol and LaunchDaemon),
       # put where build-app.sh takes it from. The Go one cannot ship on Intel:
-      # Go 1.23+ needs macOS 11, the Rust build runs on 10.15. Built with the
-      # stable toolchain (src-rs-service has no rust-toolchain.toml).
+      # Go 1.23+ needs macOS 11, the Rust build runs on 10.15. Built with px's
+      # toolchain (src-rs-backend/rust-toolchain.toml, 1.99.0, installed with
+      # the matrix target above), which src-rs-service/rust-toolchain.toml
+      # pins too (pxd-src 7e31e0f); named here for a pxd_ref without it.
       - name: Build px-service (Rust service, core=rust)
         if: needs.setup.outputs.core == 'rust'
         run: |
           set -euo pipefail
           cd src-rs-service
+          tc=$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' ../src-rs-backend/rust-toolchain.toml | head -n1)
+          [ -n "$tc" ] || { echo "::error::no channel in src-rs-backend/rust-toolchain.toml"; exit 1; }
+          export RUSTUP_TOOLCHAIN="$tc"
+          rustc --version
           cargo build --release --locked --target ${{ matrix.target }} --bin px-service
           bin="target/${{ matrix.target }}/release/px-service"
           file "$bin"
@@ -1236,12 +1242,19 @@ jobs:
       # version (package.json, synced above) into it with the SDK's rc.exe, as
       # winres.go did for the Go one: the MSI replaces the file by its version.
       # The C runtime is linked in (src-rs-service/.cargo/config.toml), so the
-      # MSI's -install works on a Windows without the VC++ runtime.
+      # MSI's -install works on a Windows without the VC++ runtime. Built with
+      # px's toolchain (src-rs-backend/rust-toolchain.toml, 1.99.0), as on
+      # macOS: the one the service is tested with (data_dir_by_owner_sid
+      # failed with 1.100's std).
       - name: Build px-service.exe (Rust service, core=rust)
         if: needs.setup.outputs.core == 'rust'
         shell: pwsh
         run: |
           cd src-rs-service
+          $m = Select-String -Path ../src-rs-backend/rust-toolchain.toml -Pattern '^\s*channel\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $m) { throw 'no channel in src-rs-backend/rust-toolchain.toml' }
+          $env:RUSTUP_TOOLCHAIN = $m.Matches[0].Groups[1].Value
+          rustc --version
           cargo build --release --locked --target ${{ matrix.target }} --bin px-service
           if ($LASTEXITCODE) { throw 'cargo build px-service' }
           $exe = "target/${{ matrix.target }}/release/px-service.exe"
@@ -1566,12 +1579,17 @@ jobs:
       # src-service (same file name, flags, socket, protocol and systemd unit),
       # put where nfpm.yaml takes it from; postinstall's -install and the
       # polkit rule are unchanged. Linked here on EL8 (glibc 2.28, checked
-      # below).
+      # below). Built with px's toolchain (src-rs-backend/rust-toolchain.toml,
+      # 1.99.0), as on macOS and Windows.
       - name: Build px-service (Rust service, core=rust)
         if: needs.setup.outputs.core == 'rust'
         run: |
           set -euo pipefail
           cd src-rs-service
+          tc=$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' ../src-rs-backend/rust-toolchain.toml | head -n1)
+          [ -n "$tc" ] || { echo "::error::no channel in src-rs-backend/rust-toolchain.toml"; exit 1; }
+          export RUSTUP_TOOLCHAIN="$tc"
+          rustc --version
           cargo build --release --locked --bin px-service
           cp target/release/px-service ../src-service/px-service
           ../src-service/px-service -version
